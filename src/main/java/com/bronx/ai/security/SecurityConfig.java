@@ -1,5 +1,6 @@
 package com.bronx.ai.security;
 
+import com.bronx.ai.audit.AuditLogService;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -10,24 +11,32 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 /**
- * Foundation fail-closed security configuration.
- * Permits only liveness/readiness health probes and info endpoints;
- * all API endpoints are protected by RS256 JWT authentication via
- * {@link BronxJwtAuthFilter}.
+ * Fail-closed security configuration enforcing RS256/RS512 JWT authentication,
+ * token_version revocation checks, and RFC 7807 ProblemDetail security errors.
  */
 @Configuration
 @EnableConfigurationProperties(JwtProperties.class)
 public class SecurityConfig {
 
     private final JwtProperties jwtProperties;
+    private final TokenRevocationService tokenRevocationService;
+    private final AuditLogService auditLogService;
+    private final ProblemSecurityHandler problemSecurityHandler;
 
-    public SecurityConfig(JwtProperties jwtProperties) {
+    public SecurityConfig(
+            JwtProperties jwtProperties,
+            TokenRevocationService tokenRevocationService,
+            AuditLogService auditLogService,
+            ProblemSecurityHandler problemSecurityHandler) {
         this.jwtProperties = jwtProperties;
+        this.tokenRevocationService = tokenRevocationService;
+        this.auditLogService = auditLogService;
+        this.problemSecurityHandler = problemSecurityHandler;
     }
 
     @Bean
-    public BronxJwtAuthFilter bronxJwtAuthFilter(JwtProperties props) {
-        return new BronxJwtAuthFilter(props);
+    public BronxJwtAuthFilter bronxJwtAuthFilter() {
+        return new BronxJwtAuthFilter(jwtProperties, tokenRevocationService, auditLogService);
     }
 
     @Bean
@@ -39,8 +48,11 @@ public class SecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(problemSecurityHandler)
+                        .accessDeniedHandler(problemSecurityHandler))
                 .addFilterBefore(
-                        bronxJwtAuthFilter(jwtProperties),
+                        bronxJwtAuthFilter(),
                         UsernamePasswordAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info")

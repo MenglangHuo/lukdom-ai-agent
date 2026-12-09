@@ -1,5 +1,7 @@
 package com.bronx.ai.security;
 
+import com.bronx.ai.audit.AuditLogService;
+import com.bronx.ai.audit.AuditOutcome;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSVerifier;
@@ -30,19 +32,16 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * Stateless RSA JWT authentication filter aligned with Bronx CRM access tokens.
  *
  * <p>Supports RS256/RS384/RS512 signatures, validates {@code exp}, optional {@code nbf},
- * {@code iss}, and {@code tokenUse} (if present, must be {@code "access"}), and extracts
- * {@code companyId} (or {@code company_id}), {@code sub} (supporting both numeric user IDs
- * and Bronx CRM {@code "<userId>:<userType>"} subjects), {@code email}, and
- * {@code authorities} / {@code permissions}.
- *
- * <p>If no RSA public key is configured, the filter remains fail-closed and rejects all
- * Bearer tokens while still allowing unauthenticated actuator health probes to boot.
+ * {@code iss}, {@code tokenUse}, and {@code token_version} revocation, and extracts
+ * {@code companyId}, {@code sub}, {@code email}, {@code clientIp}, and
+ * {@code authorities} / {@code permissions}.</p>
  */
 public class BronxJwtAuthFilter extends OncePerRequestFilter {
 
@@ -56,15 +55,30 @@ public class BronxJwtAuthFilter extends OncePerRequestFilter {
     );
 
     private final JwtProperties jwtProperties;
+    private final TokenRevocationService tokenRevocationService;
+    private final AuditLogService auditLogService;
     private final RSAPublicKey rsaPublicKey;
     private final Clock clock;
 
     public BronxJwtAuthFilter(JwtProperties jwtProperties) {
-        this(jwtProperties, Clock.systemUTC());
+        this(jwtProperties, null, null, Clock.systemUTC());
     }
 
-    BronxJwtAuthFilter(JwtProperties jwtProperties, Clock clock) {
+    public BronxJwtAuthFilter(
+            JwtProperties jwtProperties,
+            TokenRevocationService tokenRevocationService,
+            AuditLogService auditLogService) {
+        this(jwtProperties, tokenRevocationService, auditLogService, Clock.systemUTC());
+    }
+
+    BronxJwtAuthFilter(
+            JwtProperties jwtProperties,
+            TokenRevocationService tokenRevocationService,
+            AuditLogService auditLogService,
+            Clock clock) {
         this.jwtProperties = jwtProperties;
+        this.tokenRevocationService = tokenRevocationService;
+        this.auditLogService = auditLogService;
         this.clock = clock;
         this.rsaPublicKey = loadOptionalPublicKey(jwtProperties.rsaPublicKeyBase64());
     }
@@ -96,8 +110,9 @@ public class BronxJwtAuthFilter extends OncePerRequestFilter {
             return;
         }
 
+        String clientIp = resolveClientIp(request);
         try {
-            TenantContext tenantContext = verifyAndExtract(rawToken);
+            TenantContext tenantContext = verifyAndExtract(rawToken, clientIp);
             TenantContextHolder.set(tenantContext);
             CallerTokenHolder.set(rawToken);
 
@@ -124,7 +139,7 @@ public class BronxJwtAuthFilter extends OncePerRequestFilter {
         }
     }
 
-    private TenantContext verifyAndExtract(String rawToken) throws JwtAuthenticationException {
+    private TenantContext verifyAndExtract(String rawToken, String clientIp) throws JwtAuthenticationException {
         SignedJWT signedJWT;
         try {
             signedJWT = SignedJWT.parse(rawToken);
@@ -183,10 +198,47 @@ public class BronxJwtAuthFilter extends OncePerRequestFilter {
 
         long companyId = extractCompanyId(claims);
         long userId = extractUserId(claims.getSubject());
+        Integer tokenVersion = extractOptionalInteger(claims, "tokenVersion", "token_version", "stamp");
+        if (tokenRevocationService != null
+                && tokenRevocationService.isTokenRevoked(companyId, userId, tokenVersion)) {
+            if (auditLogService != null) {
+                auditLogService.recordEvent(
+                        companyId,
+                        userId,
+                        null,
+                        "TOKEN_REVOKED",
+                        "jwt_session",
+                        String.valueOf(userId),
+                        AuditOutcome.DENIED,
+                        clientIp,
+                        Map.of("jwtTokenVersion", tokenVersion != null ? tokenVersion : -1));
+            }
+            throw new JwtAuthenticationException("JWT token has been revoked");
+        }
+
         String email = extractOptionalString(claims, "email");
         Set<String> permissions = extractPermissions(claims);
 
-        return new TenantContext(companyId, userId, email, permissions);
+        return new TenantContext(companyId, userId, email, permissions, tokenVersion, clientIp);
+    }
+
+    private static Integer extractOptionalInteger(JWTClaimsSet claims, String... claimNames) {
+        for (String name : claimNames) {
+            Object raw = claims.getClaim(name);
+            if (raw instanceof Number number) {
+                return number.intValue();
+            }
+        }
+        return null;
+    }
+
+    private static String resolveClientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            int comma = forwarded.indexOf(',');
+            return (comma > 0 ? forwarded.substring(0, comma) : forwarded).strip();
+        }
+        return request.getRemoteAddr();
     }
 
     private static long extractCompanyId(JWTClaimsSet claims) throws JwtAuthenticationException {

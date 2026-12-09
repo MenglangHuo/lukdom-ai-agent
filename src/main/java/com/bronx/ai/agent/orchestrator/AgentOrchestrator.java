@@ -9,6 +9,10 @@ import com.bronx.ai.agent.state.AgentRunContext;
 import com.bronx.ai.agent.state.AgentRunContextHolder;
 import com.bronx.ai.agent.state.AgentStateMachine;
 import com.bronx.ai.agent.state.StepCheckpointService;
+import com.bronx.ai.agent.verification.StructuredOutputValidator;
+import com.bronx.ai.agent.verification.VerificationService;
+import com.bronx.ai.audit.AuditLogService;
+import com.bronx.ai.audit.AuditOutcome;
 import com.bronx.ai.context.ContextBuilder;
 import com.bronx.ai.context.ContextPolicy;
 import com.bronx.ai.conversation.domain.AiConversation;
@@ -20,8 +24,9 @@ import com.bronx.ai.provider.ModelRoutingService;
 import com.bronx.ai.rag.config.RagProperties;
 import com.bronx.ai.rag.retrieval.DocumentRetrievalService;
 import com.bronx.ai.rag.retrieval.RetrievedChunk;
+import com.bronx.ai.security.TenantContext;
+import com.bronx.ai.security.TenantContextHolder;
 import com.bronx.ai.tools.ToolRegistry;
-import com.bronx.ai.tools.ToolRiskLevel;
 import com.bronx.ai.tools.audit.AiToolExecution;
 import com.bronx.ai.tools.audit.AiToolExecutionRepository;
 import org.slf4j.Logger;
@@ -38,13 +43,15 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Durable, checkpointed Spring AI orchestrator executing the lifecycle:
  * {@code NEW -> PLANNING -> EXECUTING -> VERIFYING -> COMPLETED | FAILED}
- * with Project 04 multi-turn conversation history and non-authoritative memory injection.
+ * with Project 04 multi-turn conversation history and non-authoritative memory injection,
+ * plus Project 05 read-after-write verification and Project 06 audit logging.
  */
 @Service
 public class AgentOrchestrator {
@@ -60,6 +67,9 @@ public class AgentOrchestrator {
     private final ModelRoutingService modelRoutingService;
     private final ToolRegistry toolRegistry;
     private final AiToolExecutionRepository toolExecutionRepository;
+    private final VerificationService verificationService;
+    private final StructuredOutputValidator structuredOutputValidator;
+    private final AuditLogService auditLogService;
     private final RagProperties ragProperties;
     private final AgentProperties agentProperties;
     private final JsonMapper jsonMapper;
@@ -74,6 +84,9 @@ public class AgentOrchestrator {
             ModelRoutingService modelRoutingService,
             ToolRegistry toolRegistry,
             AiToolExecutionRepository toolExecutionRepository,
+            VerificationService verificationService,
+            StructuredOutputValidator structuredOutputValidator,
+            AuditLogService auditLogService,
             RagProperties ragProperties,
             AgentProperties agentProperties,
             JsonMapper jsonMapper
@@ -87,6 +100,9 @@ public class AgentOrchestrator {
         this.modelRoutingService = modelRoutingService;
         this.toolRegistry = toolRegistry;
         this.toolExecutionRepository = toolExecutionRepository;
+        this.verificationService = verificationService;
+        this.structuredOutputValidator = structuredOutputValidator;
+        this.auditLogService = auditLogService;
         this.ragProperties = ragProperties;
         this.agentProperties = agentProperties;
         this.jsonMapper = jsonMapper;
@@ -422,14 +438,25 @@ public class AgentOrchestrator {
         List<AiToolExecution> toolExecutions = toolExecutionRepository
                 .findByCompanyIdAndRunIdOrderByCreatedAtAsc(companyId, runId);
 
-        boolean hasWriteTools = toolExecutions.stream()
-                .anyMatch(exec -> exec.getRiskLevel() != ToolRiskLevel.READ_ONLY);
-        boolean hasFailedWriteTool = toolExecutions.stream()
-                .anyMatch(exec -> exec.getRiskLevel() != ToolRiskLevel.READ_ONLY
-                        && exec.getStatus() != AiToolExecution.ExecutionStatus.SUCCESS);
+        VerificationService.RunVerificationSummary verificationSummary =
+                verificationService.verifyRunWrites(companyId, runId, toolExecutions);
 
-        if (hasFailedWriteTool) {
-            String message = "One or more CRM write tool executions did not succeed";
+        String clientIp = TenantContextHolder.isPresent() ? TenantContextHolder.get().clientIp() : null;
+
+        if (!verificationSummary.allVerified()) {
+            String message = verificationSummary.failureReason() != null
+                    ? verificationSummary.failureReason()
+                    : "One or more CRM write tool verifications failed";
+            auditLogService.recordEvent(
+                    companyId,
+                    userId,
+                    runId,
+                    "WRITE_VERIFICATION_RESULT",
+                    "agent_run",
+                    runId.toString(),
+                    AuditOutcome.FAILED,
+                    clientIp,
+                    Map.of("reason", message));
             checkpointService.failStep(verifyStep.getId(), companyId, message, elapsedMs(startNanos));
             return stateMachine.transition(
                     runId,
@@ -442,11 +469,38 @@ public class AgentOrchestrator {
             );
         }
 
-        AgentVerificationStatus verificationStatus = hasWriteTools
-                ? AgentVerificationStatus.PENDING
-                : AgentVerificationStatus.NOT_REQUIRED;
+        StructuredOutputValidator.ValidationResult outputCheck =
+                structuredOutputValidator.validateAnswer(synthesisSnapshot.answer());
+        if (!outputCheck.valid()) {
+            String message = outputCheck.reason();
+            checkpointService.failStep(verifyStep.getId(), companyId, message, elapsedMs(startNanos));
+            return stateMachine.transition(
+                    runId,
+                    companyId,
+                    AgentRunState.FAILED,
+                    null,
+                    AgentVerificationStatus.FAILED,
+                    null,
+                    message
+            );
+        }
+
+        AgentVerificationStatus verificationStatus = verificationSummary.runStatus();
+        boolean hasWriteTools = verificationStatus == AgentVerificationStatus.VERIFIED;
+        if (hasWriteTools) {
+            auditLogService.recordEvent(
+                    companyId,
+                    userId,
+                    runId,
+                    "WRITE_VERIFICATION_RESULT",
+                    "agent_run",
+                    runId.toString(),
+                    AuditOutcome.SUCCESS,
+                    clientIp,
+                    Map.of("verifiedOutcomeCount", verificationSummary.outcomes().size()));
+        }
         String verificationNote = hasWriteTools
-                ? "Write tool execution logged as SUCCESS; read-after-write VerificationService activates in Project 05"
+                ? "All CRM write executions verified via read-after-write lookup"
                 : "Read-only / conversational run verified";
 
         List<UUID> executionIds = toolExecutions.stream().map(AiToolExecution::getId).toList();

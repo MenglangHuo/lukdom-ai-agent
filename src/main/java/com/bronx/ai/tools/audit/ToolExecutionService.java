@@ -5,6 +5,7 @@ import com.bronx.ai.reliability.RetryPolicyGuard.CircuitOpenException;
 import com.bronx.ai.reliability.RetryPolicyGuard.ExhaustedTransientException;
 import com.bronx.ai.security.TenantContext;
 import com.bronx.ai.security.TenantContextHolder;
+import com.bronx.ai.security.ToolAuthorizationService;
 import com.bronx.ai.tools.ToolDescriptor;
 import com.bronx.ai.tools.ToolResult;
 import com.bronx.ai.tools.ToolRiskLevel;
@@ -31,9 +32,9 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * Executes CRM tool invocations inside {@link RetryPolicyGuard} and persists full
- * tenant-scoped audit trails to {@code ai_tool_executions} without holding DB transactions
- * open across outbound CRM HTTP calls.
+ * Executes CRM tool invocations inside {@link RetryPolicyGuard} after enforcing server-side
+ * {@link ToolAuthorizationService} checks, and persists full tenant-scoped audit trails to
+ * {@code ai_tool_executions} without holding DB transactions open across outbound CRM HTTP calls.
  */
 @Service
 public class ToolExecutionService {
@@ -43,6 +44,7 @@ public class ToolExecutionService {
     private final AiAgentRunStubRepository runStubRepository;
     private final AiToolExecutionRepository executionRepository;
     private final RetryPolicyGuard retryPolicyGuard;
+    private final ToolAuthorizationService toolAuthorizationService;
     private final Validator validator;
     private final TransactionTemplate transactionTemplate;
     private final JsonMapper jsonMapper;
@@ -52,6 +54,7 @@ public class ToolExecutionService {
             AiAgentRunStubRepository runStubRepository,
             AiToolExecutionRepository executionRepository,
             RetryPolicyGuard retryPolicyGuard,
+            ToolAuthorizationService toolAuthorizationService,
             Validator validator,
             TransactionTemplate transactionTemplate,
             JsonMapper jsonMapper,
@@ -60,6 +63,7 @@ public class ToolExecutionService {
         this.runStubRepository = runStubRepository;
         this.executionRepository = executionRepository;
         this.retryPolicyGuard = retryPolicyGuard;
+        this.toolAuthorizationService = toolAuthorizationService;
         this.validator = validator;
         this.transactionTemplate = transactionTemplate;
         this.jsonMapper = jsonMapper;
@@ -96,6 +100,39 @@ public class ToolExecutionService {
 
         String sanitizedRequestJson = toSafeJson(requestArgs);
         Optional<ToolExecutionHook.ToolRunBinding> activeBinding = resolveActiveBinding(companyId);
+
+        UUID activeRunId = activeBinding.map(ToolExecutionHook.ToolRunBinding::runId).orElse(null);
+        ToolAuthorizationService.AuthorizationDecision authDecision =
+                toolAuthorizationService.authorizeTool(
+                        tenant,
+                        descriptor.toolName(),
+                        descriptor.domain(),
+                        descriptor.riskLevel().name(),
+                        descriptor.requiredPermissions(),
+                        activeRunId);
+        if (!authDecision.allowed()) {
+            ExecutionIds deniedIds = registerPendingExecution(
+                    activeBinding.orElse(null),
+                    companyId,
+                    userId,
+                    descriptor,
+                    idempotencyKey,
+                    sanitizedRequestJson,
+                    AiToolExecution.VerificationStatus.NOT_REQUIRED
+            );
+            finalizeExecution(
+                    deniedIds,
+                    companyId,
+                    descriptor.toolName(),
+                    AiToolExecution.ExecutionStatus.DENIED,
+                    0,
+                    0,
+                    null,
+                    authDecision.reason(),
+                    "FAILED"
+            );
+            return new ToolResult.Unauthorized<>(authDecision.reason(), deniedIds.executionId().toString());
+        }
 
         if (activeBinding.isPresent() && toolExecutionHook != null) {
             ToolExecutionHook.ToolRunBinding binding = activeBinding.get();

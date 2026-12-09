@@ -110,6 +110,8 @@ bronx:
         rsa-public-key-base64: ${JWT_PUBLIC_KEY:}
         issuer: ${JWT_ISSUER:bronx-crm}
         clock-skew-seconds: ${JWT_CLOCK_SKEW_SECONDS:30}
+        enforce-token-version: ${JWT_ENFORCE_TOKEN_VERSION:false}
+        token-version-cache-seconds: ${JWT_TOKEN_VERSION_CACHE_SECONDS:60}
     rag:
       embedding-dimensions: ${RAG_EMBEDDING_DIMENSIONS:768}
       chunk-size-chars: ${RAG_CHUNK_SIZE_CHARS:1200}

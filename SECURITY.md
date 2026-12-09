@@ -4,25 +4,25 @@
 
 `crm-ai-agent` operates in a multi-tenant SaaS environment integrated with Bronx CRM (`../crm`). Security is enforced server-side across every layer; the LLM is treated as an **untrusted reasoning component**, never as a security principal.
 
-### Phase 0 (Foundation) Implemented Controls
-- Stateless Spring Security filter chain (`SessionCreationPolicy.STATELESS`, CSRF disabled for token APIs, form login & HTTP Basic disabled).
-- Fail-closed access policy: only `/actuator/health`, `/actuator/health/**`, and `/actuator/info` are publicly accessible for container liveness/readiness probes; all other routes require authentication.
-- No hardcoded secrets in source code or YAML; all credentials injected via environment variables.
-- Loopback-bound local Docker ports (`127.0.0.1:54329` for PostgreSQL, `127.0.0.1:63799` for Redis).
+### Implemented Production Controls (Phases 0–6)
+- **Stateless Fail-Closed Auth**: `SecurityConfig` permits only `/actuator/health`, `/actuator/health/**`, and `/actuator/info`; `ProblemSecurityHandler` emits RFC 7807 `ProblemDetail` JSON for `401` and `403`.
+- **RSA JWT & Security Stamp Revocation**: `BronxJwtAuthFilter` verifies RS256/RS384/RS512 signatures, `exp`, `nbf`, `iss`, `tokenUse`, and delegates `tokenVersion`/`token_version`/`stamp` checks to `TokenRevocationService` (`ai:{companyId}:auth:token-version:{userId}` in Redis with `users.token_version` PostgreSQL fallback).
+- **Pre-Execution Tool RBAC**: `ToolAuthorizationService` enforces `ToolDescriptor.requiredPermissions()` inside `ToolExecutionService` before any outbound `BronxCrmClient` call, logging `TOOL_EXECUTION_DENIED` / `TOOL_WRITE_AUTHORIZED` and recording `ExecutionStatus.DENIED` locally with zero CRM network traffic on denials.
+- **Immutable Audit Trail**: `AuditLogService` writes scrubbed JSONB events (`REQUIRES_NEW` TX) to `ai_audit_logs`, exposed to Company Admins / `AUDIT:READ` holders via `GET /api/v1/audit-logs`.
 
-### Planned Production Controls (Projects 01–10, with Project 06 as dedicated RBAC milestone)
+### Remaining Planned Controls (Projects 07–10)
 
 ## 2. Authentication
 
-- Aligns with Bronx CRM's **RS256 asymmetric JWT** model (`../crm/SECURITY_FLOW.md`):
-  - `crm-ai-agent` verifies JWT signatures using Bronx CRM's public key (`JWT_PUBLIC_KEY`) and validates `iss`, `exp`, and principal claims (`user_id`, `company_id`, `token_version`, roles/permissions).
+- Aligns with Bronx CRM's **RS256/RS512 asymmetric JWT** model (`../crm/SECURITY_FLOW.md`):
+  - `crm-ai-agent` verifies JWT signatures using Bronx CRM's public key (`JWT_PUBLIC_KEY`) and validates `iss`, `exp`, `nbf`, `tokenUse`, and principal claims (`user_id`, `company_id`, `token_version`, roles/permissions).
   - Never accepts unauthenticated `X-Company-Id` or `X-User-Id` headers in production.
-  - Supports revocation alignment with CRM `token_version` security stamps (via Redis or CRM verification).
+  - Rejects revoked tokens via Redis + CRM `token_version` security stamps (`TokenRevocationService`).
 
 ## 3. Multi-Tenant Isolation
 
-- Every authenticated request establishes an immutable request-scoped `TenantContext(companyId, userId, principalType, permissions)`.
-- Every repository query, `pgvector` similarity search, Redis cache key (`ai:{companyId}:...`), conversation lookup, memory retrieval, approval query, and CRM tool call **must** scope by `TenantContext.companyId()`.
+- Every authenticated request establishes an immutable request-scoped `TenantContext(companyId, userId, email, permissions, tokenVersion, clientIp)`.
+- Every repository query, `pgvector` similarity search, Redis cache key (`ai:{companyId}:...`), conversation lookup, memory retrieval, audit log query, and CRM tool call **must** scope by `TenantContext.companyId()`.
 - Cross-tenant access attempts return `403 Forbidden` or `404 Not Found` (preventing resource existence enumeration) and write an `ai_audit_logs` security event.
 - Model-supplied `company_id` parameters are ignored or rejected; tenant identity is injected exclusively by server-side code.
 
@@ -32,7 +32,7 @@
   - Required CRM permission(s) (aligned with Bronx CRM `@RequiresPermission`).
   - Action risk level (`READ_ONLY`, `LOW_RISK_WRITE`, `HIGH_RISK_WRITE`, `FINANCIAL_MUTATION`).
 - `ToolAuthorizationService` enforces permission checks **before** any tool executes.
-- Downstream CRM API calls propagate the authenticated caller's JWT so Bronx CRM enforces its own RBAC and entity-level ownership checks as a second line of defense.
+- Downstream CRM API calls propagate the authenticated caller's JWT (`CallerTokenHolder`) so Bronx CRM enforces its own RBAC and entity-level ownership checks as a second line of defense.
 
 ## 5. Prompt Injection & Untrusted Document Defense
 

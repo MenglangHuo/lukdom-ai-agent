@@ -97,6 +97,7 @@ class AgentOrchestratorIntegrationTest {
     private static final KeyPair RSA_KEY_PAIR = generateKeyPair();
     private static HttpServer mockCrmServer;
     private static final AtomicInteger CRM_HIT_COUNT = new AtomicInteger(0);
+    private static final AtomicInteger CRM_POST_COUNT = new AtomicInteger(0);
     private static final AtomicReference<String> NEXT_CRM_BODY = new AtomicReference<>();
 
     @Container
@@ -116,6 +117,9 @@ class AgentOrchestratorIntegrationTest {
         mockCrmServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         mockCrmServer.createContext("/api/", exchange -> {
             CRM_HIT_COUNT.incrementAndGet();
+            if ("POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                CRM_POST_COUNT.incrementAndGet();
+            }
             String body = NEXT_CRM_BODY.get();
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -173,6 +177,7 @@ class AgentOrchestratorIntegrationTest {
         jdbcTemplate.execute("DELETE FROM ai_documents");
 
         CRM_HIT_COUNT.set(0);
+        CRM_POST_COUNT.set(0);
         NEXT_CRM_BODY.set("{\"success\":true,\"data\":{\"id\":42,\"name\":\"Acme Corp\"}}");
         reset(chatModel, embeddingModel);
 
@@ -366,8 +371,13 @@ class AgentOrchestratorIntegrationTest {
         committedWrite.setResponsePayload("{\"orderId\":9001,\"status\":\"DRAFT\"}");
         toolExecutionRepository.saveAndFlush(committedWrite);
 
+        NEXT_CRM_BODY.set("{\"success\":true,\"data\":{\"id\":9001,\"companyId\":101,"
+                + "\"customerId\":42,\"status\":\"DRAFT\","
+                + "\"items\":[{\"variantId\":7,\"quantity\":2}]}}");
+
         // Even if LLM asks to invoke createDraftOrder again during resume, deterministic replay
-        // returns the saved {"orderId":9001} WITHOUT calling Bronx CRM!
+        // returns the saved {"orderId":9001} WITHOUT re-POSTing to Bronx CRM;
+        // Project 05 VerificationService then runs 1 read-after-write GET /v1/orders/9001!
         AssistantMessage.ToolCall duplicateOrderCall = new AssistantMessage.ToolCall(
                 "call-replay",
                 "function",
@@ -392,13 +402,17 @@ class AgentOrchestratorIntegrationTest {
         AgentRunResponse body = resumed.getBody();
         assertThat(body).isNotNull();
         assertThat(body.state()).isEqualTo(AgentRunState.COMPLETED);
-        assertThat(body.verificationStatus()).isEqualTo(AgentVerificationStatus.PENDING);
+        assertThat(body.verificationStatus()).isEqualTo(AgentVerificationStatus.VERIFIED);
         assertThat(body.answer()).contains("9001");
 
-        // Zero CRM HTTP calls made and zero duplicate ai_tool_executions inserted!
-        assertThat(CRM_HIT_COUNT.get()).isZero();
-        assertThat(toolExecutionRepository.findByCompanyIdAndRunIdOrderByCreatedAtAsc(101L, runId))
-                .hasSize(1);
+        // Zero duplicate POST write calls made; exactly 1 GET read-after-write verification call!
+        assertThat(CRM_POST_COUNT.get()).isZero();
+        assertThat(CRM_HIT_COUNT.get()).isEqualTo(1);
+        List<AiToolExecution> savedExecs =
+                toolExecutionRepository.findByCompanyIdAndRunIdOrderByCreatedAtAsc(101L, runId);
+        assertThat(savedExecs).hasSize(1);
+        assertThat(savedExecs.getFirst().getVerificationStatus())
+                .isEqualTo(AiToolExecution.VerificationStatus.VERIFIED);
     }
 
     @Test

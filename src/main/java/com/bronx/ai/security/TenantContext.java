@@ -19,7 +19,9 @@ public record TenantContext(
         long companyId,
         long userId,
         String email,
-        Set<String> permissions
+        Set<String> permissions,
+        Integer tokenVersion,
+        String clientIp
 ) {
 
     private static final Set<String> ADMIN_AUTHORITIES = Set.of(
@@ -42,6 +44,10 @@ public record TenantContext(
                 : Collections.unmodifiableSet(permissions);
     }
 
+    public TenantContext(long companyId, long userId, String email, Set<String> permissions) {
+        this(companyId, userId, email, permissions, null, null);
+    }
+
     public boolean hasPermission(String permission) {
         return permissions.contains(permission);
     }
@@ -56,5 +62,17 @@ public record TenantContext(
             }
         }
         return false;
+    }
+
+    public boolean hasAllPermissionsOrAdmin(Set<String> requiredPermissions) {
+        if (requiredPermissions == null || requiredPermissions.isEmpty()) {
+            return isCompanyAdminOrHasPermission(null);
+        }
+        for (String required : requiredPermissions) {
+            if (!isCompanyAdminOrHasPermission(required)) {
+                return false;
+            }
+        }
+        return true;
     }
 }

@@ -2,7 +2,7 @@
 
 `crm-ai-agent` is built incrementally across **Phase 0 (Foundation)** followed by **10 focused reliability and AI engineering projects**. Each project targets a distinct production failure mode of agentic AI systems and teaches both the **concrete Spring Boot / Spring AI implementation steps** and the **underlying AI engineering & distributed systems design logic**.
 
-> **Truthfulness Note**: Only Phase 0 is `COMPLETED`. Project 01 is `IN_PROGRESS` (implemented vs. planned items are explicitly marked below). Projects 02–10 are `TODO` architectural blueprints aligned with our Flyway V1 schema and `ARCHITECTURE.md`.
+> **Truthfulness Note**: **Phase 0** through **Project 06** are `COMPLETED` and verified (`66/66` tests passing). Projects 07–10 are `TODO` architectural blueprints aligned with our Flyway V1–V3 schema and `ARCHITECTURE.md`.
 
 ---
 
@@ -13,10 +13,10 @@
 | **Phase 0** | Project Foundation | Environment, architecture, docs, schema, build & health baseline | All 13 `ai_*` tables (Flyway V1) | `COMPLETED` |
 | **Project 01** | Context Failure | Missing, noisy, truncated, prompt-injected, or cross-tenant RAG context | `ai_documents`, `ai_document_chunks` | `COMPLETED` |
 | **Project 02** | Tool Failure | Flaky, untyped, unverified, or cascading CRM tool failures | `ai_tool_executions` | `COMPLETED` |
-| **Project 03** | State Failure | Lost progress, duplicate writes, non-recoverable crashes | `ai_agent_runs`, `ai_agent_steps` | `TODO` |
-| **Project 04** | Memory Failure | Stale preferences, memory drift, cross-tenant memory leaks | `ai_conversations`, `ai_messages`, `ai_memories` | `TODO` |
-| **Project 05** | Verification Failure | Hallucinated or unverified write success claims | `ai_tool_executions`, `ai_agent_runs` | `TODO` |
-| **Project 06** | Permission Failure | Cross-tenant IDOR, unauthorized tool calls, privilege escalation | `ai_audit_logs` | `TODO` |
+| **Project 03** | State Failure | Lost progress, duplicate writes, non-recoverable crashes | `ai_agent_runs`, `ai_agent_steps` | `COMPLETED` |
+| **Project 04** | Memory Failure | Stale preferences, memory drift, cross-tenant memory leaks | `ai_conversations`, `ai_messages`, `ai_memories` | `COMPLETED` |
+| **Project 05** | Verification Failure | Hallucinated or unverified write success claims | `ai_tool_executions`, `ai_agent_runs` | `COMPLETED` |
+| **Project 06** | Permission Failure | Cross-tenant IDOR, unauthorized tool calls, privilege escalation | `ai_audit_logs` | `COMPLETED` |
 | **Project 07** | Looping | Unbounded tool loops, runaway token/cost burn, stuck agents | `ai_agent_runs`, `ai_usage_records` | `TODO` |
 | **Project 08** | Scope Drift | Unintended side effects or unauthorized task expansion | `ai_agent_runs`, `ai_agent_steps` | `TODO` |
 | **Project 09** | Bad Escalation | Silent high-risk execution or self-approved sensitive actions | `ai_approvals`, `ai_audit_logs` | `TODO` |
@@ -120,16 +120,16 @@ Agents forget what the user said two turns ago (**short-term loss**), forget rec
 
 ---
 
-## Project 05 — Verification Failure (`TODO`)
+## Project 05 — Verification Failure (`COMPLETED`)
 
 ### 1. The Failure Mode
 The single most dangerous agent bug in business software: an LLM receives a partial error, misreads an HTTP response, or hallucinates an optimistic confirmation (*"I've created invoice #INV-902 for $1,500"*) when no invoice actually exists in Bronx CRM—or the invoice total mismatches the requested line items.
 
-### 2. What We Will Build
-- **`VerificationService` (`com.bronx.ai.agent.verification`)**: Runs automatically whenever any write tool (`LOW_RISK_WRITE`, `HIGH_RISK_WRITE`, `FINANCIAL_MUTATION`) completes, transitioning `ai_agent_runs.state` to `VERIFYING`.
-- **Read-After-Write Verification**: Executes a fresh `GET` against the authoritative Bronx CRM API for the created/updated resource ID and compares persisted CRM state against expected business invariants (correct `company_id`, customer ID, line-item totals, status).
-- **Evidence Persistence**: Updates `ai_tool_executions.verification_status` (`VERIFIED` | `FAILED`) and stores verification snapshot evidence before `ai_agent_runs` is allowed to enter `COMPLETED`.
-- **Structured Output Validator**: Validates final structured JSON/DTO outputs against Java `record` schemas before returning to the user.
+### 2. What We Built
+- **`VerificationService` (`com.bronx.ai.agent.verification`)**: Runs automatically inside `AgentOrchestrator.verifyAndCompleteRun(...)` whenever any non-`READ_ONLY` write tool executes (`LOW_RISK_WRITE`, `HIGH_RISK_WRITE`, `FINANCIAL_MUTATION`) during the `VERIFYING` phase.
+- **Read-After-Write Verification (`WriteToolVerifier` / `OrderWriteVerifier`)**: Executes a fresh `GET /v1/orders/{id}` against `BronxCrmClient` **outside any open database transaction**, checking tenant `companyId`, non-deleted/non-cancelled `status`, `customerId`, and summed `(variantId, quantity)` line items against the recorded request payload.
+- **Evidence Persistence & Fail-Closed Registry**: Persists `ai_tool_executions.verification_status` (`VERIFIED` | `FAILED`) in short `TransactionTemplate` transactions; fails loud if any write tool has no registered `WriteToolVerifier` or fails verification.
+- **`StructuredOutputValidator`**: Validates non-blank final assistant responses and provides reusable `JsonMapper` + Jakarta Bean Validation checks (`validateJson(json, Class<T>)`).
 
 ### 3. AI Engineering Concepts & System Design Logic
 - **Closed-Loop Control Theory**: Open-loop agents fire a command and assume it worked. Closed-loop agents observe the *actual post-mutation state* of the external environment (`GET` after `POST`/`PATCH`) before asserting success.
@@ -138,18 +138,18 @@ The single most dangerous agent bug in business software: an LLM receives a part
 
 ---
 
-## Project 06 — Permission Failure (`TODO`)
+## Project 06 — Permission Failure (`COMPLETED`)
 
 ### 1. The Failure Mode
 In multi-tenant SaaS, a user from Company A tricks the agent (via prompt injection or natural language: *"Show me orders for company_id=2"*) into calling a tool with another tenant's ID (**IDOR**), or a junior sales rep persuades the AI to invoke an admin-only refund or void-invoice tool (**privilege escalation**).
 
-### 2. What We Will Build
+### 2. What We Built
 - **Full Security Alignment (`com.bronx.ai.security`)**:
-  - Expand `BronxJwtAuthFilter` with Bronx CRM `stamp` (`token_version`) revocation checking (via Redis / CRM sync) so logged-out or password-reset tokens are rejected in `< 2ms`.
-  - `@RestControllerAdvice` consistent `401 Unauthorized` / `403 Forbidden` handling.
-- **`ToolAuthorizationService`**: Server-side RBAC + tenant + resource-level gatekeeper invoked **before every single tool call** (`READ_ONLY` and writes alike). Matches `TenantContext.permissions()` against tool permission requirements (aligned with Bronx CRM `@RequiresPermission` grants).
-- **Server-Side Tenant Injection**: Tool Java signatures strip or ignore any LLM-supplied `companyId` / `userId` and inject `TenantContextHolder.get().companyId()` inside trusted Java code.
-- **Immutable Security Audit Trail (`com.bronx.ai.audit`)**: Records every auth denial, cross-tenant attempt, and sensitive tool execution in `ai_audit_logs`.
+  - `TokenRevocationService` + `BronxJwtAuthFilter` enforce Bronx CRM `token_version` (`stamp`) revocation checks using tenant-scoped Redis keys (`ai:{companyId}:auth:token-version:{userId}`) with cloned CRM `users.token_version` PostgreSQL fallback (`< 2ms` on cache hits).
+  - `ProblemSecurityHandler` provides consistent RFC 7807 `ProblemDetail` JSON for `401 Unauthorized` and `403 Forbidden` filter-chain rejections.
+- **`ToolAuthorizationService`**: Server-side RBAC gatekeeper invoked inside `ToolExecutionService` **before any CRM tool executes** (`READ_ONLY` and writes alike). Verifies `TenantContext.hasAllPermissionsOrAdmin(descriptor.requiredPermissions())`, logs `DENIED` in `ai_tool_executions` with `0` outbound CRM HTTP calls on denial.
+- **Server-Side Tenant Injection**: Tool signatures and services never accept or forward LLM-supplied `company_id` / `user_id`; `TenantContextHolder` + `CallerTokenHolder` remain authoritative.
+- **Immutable Security Audit Trail (`com.bronx.ai.audit`)**: `AuditLogService` writes scrubbed JSONB records (`REQUIRES_NEW` transactions) to `ai_audit_logs` on `TOKEN_REVOKED`, `TOOL_EXECUTION_DENIED`, `TOOL_WRITE_AUTHORIZED`, `HTTP_ACCESS_DENIED`, `AUDIT_LOG_ACCESS_DENIED`, and `WRITE_VERIFICATION_RESULT`, exposed via admin-only `GET /api/v1/audit-logs`.
 
 ### 3. AI Engineering Concepts & System Design Logic
 - **Zero-Trust LLM Principle**: Treat the LLM as an **untrusted confused deputy**. Even if the model generates `{"companyId": 999, "overrideApproval": true}`, server-side context overrides or rejects it.

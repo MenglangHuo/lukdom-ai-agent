@@ -1,5 +1,7 @@
 package com.bronx.ai.security;
 
+import com.bronx.ai.audit.AuditLogService;
+import com.bronx.ai.audit.AuditOutcome;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.MACSigner;
@@ -25,6 +27,11 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class BronxJwtAuthFilterTest {
 
@@ -153,6 +160,48 @@ class BronxJwtAuthFilterTest {
             assertThat(TenantContextHolder.isPresent()).isFalse();
             assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
         });
+    }
+
+    @Test
+    void rejectsRevokedTokenVersionAndExtractsClientIp() throws Exception {
+        TokenRevocationService revocationService = mock(TokenRevocationService.class);
+        AuditLogService auditLogService = mock(AuditLogService.class);
+        BronxJwtAuthFilter filter = new BronxJwtAuthFilter(
+                new JwtProperties(publicKeyBase64, "bronx-crm", 30, true, 60),
+                revocationService,
+                auditLogService);
+
+        String revokedToken = signRsaToken(
+                JWSAlgorithm.RS512,
+                new JWTClaimsSet.Builder()
+                        .issuer("bronx-crm")
+                        .subject("42:EMPLOYEE")
+                        .claim("companyId", 101L)
+                        .claim("tokenVersion", 1)
+                        .expirationTime(Date.from(Instant.now().plusSeconds(300)))
+                        .build()
+        );
+        when(revocationService.isTokenRevoked(101L, 42L, 1)).thenReturn(true);
+
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/v1/audit-logs");
+        req.addHeader("Authorization", "Bearer " + revokedToken);
+        req.addHeader("X-Forwarded-For", "203.0.113.9, 10.0.0.1");
+
+        filter.doFilter(req, new MockHttpServletResponse(), (r, s) -> {
+            assertThat(TenantContextHolder.isPresent()).isFalse();
+            assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        });
+
+        verify(auditLogService).recordEvent(
+                eq(101L),
+                eq(42L),
+                eq(null),
+                eq("TOKEN_REVOKED"),
+                eq("jwt_session"),
+                eq("42"),
+                eq(AuditOutcome.DENIED),
+                eq("203.0.113.9"),
+                anyMap());
     }
 
     private static String signRsaToken(JWSAlgorithm alg, JWTClaimsSet claims) throws Exception {

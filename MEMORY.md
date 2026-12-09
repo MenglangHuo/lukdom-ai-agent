@@ -70,22 +70,27 @@ Verified against local runtime, official Spring documentation, and Maven Central
   - **Flyway V3 & Schema**: Added active-key partial unique indexes (`uq_ai_memories_active_user_key`, `uq_ai_memories_active_company_key`) and `idx_ai_messages_company_conv_recent` (`created_at DESC`).
   - **Conversation Store (`com.bronx.ai.conversation`)**: `AiConversation`, `AiMessage`, `ConversationStatus`, `MessageRole`, `ConversationService` (bounded sliding working-memory window for Spring AI `ChatClient`, rolling `CONVERSATION_SUMMARY` compression, strict `(company_id, user_id)` ownership, archived conversation guard), `/api/v1/conversations`.
   - **Long-Term Memory (`com.bronx.ai.memory`)**: `AiMemory`, `MemoryScope` (`USER_PREFERENCE`, `COMPANY`, `CONVERSATION_SUMMARY`), `MemoryProperties`, `MemoryPolicyValidator` (anti-staleness blocker for live CRM financials/stock/RBAC overrides), `MemoryService` (upsert replacement, TTL filtering, `<untrusted_memory>` framing via `ContextBuilder`, admin-only `COMPANY` mutations), `/api/v1/memories`, `46/46` total tests passing.
+- **Project 05 — Verification Failure (`COMPLETED` & Verified)**:
+  - **Verification Domain (`com.bronx.ai.agent.verification`)**: `VerificationOutcome` (evidence snapshot + pass/fail), `WriteToolVerifier` SPI, `OrderWriteVerifier` (read-after-write `GET /v1/orders/{id}` outside open DB transactions verifying tenant `companyId`, active non-cancelled/non-deleted status, `customerId`, and summed `(variantId, quantity)` line items), `VerificationService` (short `TransactionTemplate` persistence of `ai_tool_executions.verification_status`, fail-closed on unregistered write verifiers), `StructuredOutputValidator` (blank-answer guard + Jackson 3/Bean Validation JSON checks).
+  - **Orchestrator Integration**: `AgentOrchestrator.verifyAndCompleteRun` invokes `VerificationService` + `StructuredOutputValidator` before transitioning `VERIFYING → COMPLETED` (or `FAILED` on mismatch/404 without persisting conversation history), `58/58` total tests passing.
+- **Project 06 — Permission Failure (`COMPLETED` & Verified)**:
+  - **Audit Trail (`com.bronx.ai.audit`)**: `AiAuditLog`, `AuditOutcome` (`ALLOWED`, `DENIED`, `SUCCESS`, `FAILED`, `ESCALATED`), `AiAuditLogRepository`, `AuditLogService` (append-only `REQUIRES_NEW` persistence with PII/secret scrubbing in `details`), and admin-only `GET /api/v1/audit-logs` (`AuditLogController` / `AuditLogApplicationService` requiring Company Admin or `AUDIT:READ`).
+  - **Revocation, Handlers & Tool RBAC (`com.bronx.ai.security`)**: `TokenRevocationService` (Redis `ai:{companyId}:auth:token-version:{userId}` + `users.token_version` fallback), `ProblemSecurityHandler` (RFC 7807 JSON `401` / `403` + `HTTP_ACCESS_DENIED` logging), `BronxJwtAuthFilter` (`tokenVersion` & `clientIp` extraction + `TOKEN_REVOKED` audit logs), `ToolAuthorizationService` (pre-execution RBAC enforcement wired into `ToolExecutionService` with `0` CRM calls and `DENIED` audit/execution rows on unauthorized tool calls), plus `AgentOrchestrator` `WRITE_VERIFICATION_RESULT` audit logging (`66/66` total tests passing).
 
 ## 6. Current Implementation Progress
 
-- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), Project 03 (State Failure), and Project 04 (Memory Failure).
-- **Next Recommended Milestone**: Project 05 — Verification Failure (`VerificationService`, read-after-write CRM checks, business invariant validation, structured output validation).
+- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), Project 03 (State Failure), Project 04 (Memory Failure), Project 05 (Verification Failure), and Project 06 (Permission Failure).
+- **Next Recommended Milestone**: Project 07 — Looping (`maxIterations`, `maxToolCalls`, duplicate-call SHA-256 cycle detection, execution timeout, token budget tracking in `ai_usage_records`).
 
 ## 7. Known Bugs and Limitations
 
-- `BronxJwtAuthFilter` validates RSA signature, `exp`, `nbf`, `iss`, `tokenUse`, `companyId`, and `sub`, but `token_version` (`stamp`) revocation checking and `ToolAuthorizationService` + `ai_audit_logs` are scheduled for Project 06.
 - `AiAgentRunStub` remains only as a fallback anchor when `@Tool` methods are executed standalone outside an active `AgentOrchestrator` run.
-- Write tool runs set `verificationStatus = PENDING` cleanly pending Project 05 (`VerificationService` read-after-write verification).
-- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, and `ConversationController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
+- Only `createDraftOrder` currently has a `WriteToolVerifier` (`OrderWriteVerifier`); adding new non-`READ_ONLY` write tools requires registering a paired `WriteToolVerifier` (otherwise `VerificationService` fails closed).
+- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, `ConversationController`, and `AuditLogController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
 
 ## 8. Pending Tasks
 
-- User review of Project 04 and approval to proceed to **Project 05 — Verification Failure** (`P05-00`).
+- User review of Project 06 and approval to proceed to **Project 07 — Looping** (`P07-00`).
 
 ## 9. Important Lessons Learned
 

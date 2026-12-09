@@ -1,6 +1,6 @@
-# System Architecture — Implemented Snapshot (Through Project 03)
+# System Architecture — Implemented Snapshot (Through Project 06)
 
-> Authoritative detailed architecture lives in [`../ARCHITECTURE.md`](../ARCHITECTURE.md). This document summarizes the **currently running modular-monolith architecture** across Phases 0–3 (`40/40` verified tests).
+> Authoritative detailed architecture lives in [`../ARCHITECTURE.md`](../ARCHITECTURE.md). This document summarizes the **currently running modular-monolith architecture** across Phases 0–6 (`66/66` verified tests).
 
 ---
 
@@ -13,7 +13,9 @@
 | **Project 02** | Tool Failure (CRM Tools & Resilience) | `COMPLETED` | `BronxCrmClient` + `CallerTokenHolder`, `CrmCircuitBreaker`, `RetryPolicyGuard`, `ToolRegistry` (`17` `@Tool`s across 6 CRM domains), `ToolExecutionService` (`ai_tool_executions`), `/api/v1/tools` inspection API |
 | **Project 03** | State Failure (Durable Agent Engine) | `COMPLETED` | Flyway `V2`, `ModelRoutingService` (`ChatClient` + `ToolCallingChatOptions`), `AgentStateMachine` (`NEW → PLANNING → EXECUTING → VERIFYING → COMPLETED \| FAILED`), `StepCheckpointService` (`ai_agent_steps`), `AgentOrchestrator`, `AgentCheckpointAdvisor`, `AgentToolExecutionHook` deterministic replay, `AgentRecoveryService`, `/api/v1/agent/runs` & `/resume` |
 | **Project 04** | Memory Failure (History & Preferences) | `COMPLETED` | Flyway `V3`, `conversation` (`AiConversation`, `AiMessage`, `ConversationService`, rolling summaries, `/api/v1/conversations`), `memory` (`AiMemory`, `MemoryPolicyValidator` anti-staleness, `MemoryService` TTL + `<untrusted_memory>`, `/api/v1/memories`) |
-| **Projects 05–10** | Verification, RBAC, Loop, Scope, Escalation, Coordination | `TODO` | Scheduled in [`../ROADMAP.md`](../ROADMAP.md) |
+| **Project 05** | Verification Failure (Read-After-Write) | `COMPLETED` | `agent.verification` (`VerificationService`, `WriteToolVerifier`, `OrderWriteVerifier`, `StructuredOutputValidator`, `VerificationOutcome`) integrated into `AgentOrchestrator.verifyAndCompleteRun` |
+| **Project 06** | Permission Failure (RBAC, Revocation & Audit) | `COMPLETED` | `audit` (`AiAuditLog`, `AuditOutcome`, `AuditLogService`, `/api/v1/audit-logs`), `TokenRevocationService` (`token_version` Redis + DB), `ProblemSecurityHandler` (`401`/`403` `ProblemDetail`), `ToolAuthorizationService` wired into `ToolExecutionService` |
+| **Projects 07–10** | Loop, Scope, Escalation, Coordination | `TODO` | Scheduled in [`../ROADMAP.md`](../ROADMAP.md) |
 
 ---
 
@@ -24,7 +26,8 @@ com.bronx.ai
 ├── common
 │   ├── exception   # ResourceNotFoundException, DuplicateDocumentException, InvalidStateTransitionException, IdempotencyConflictException
 │   └── web         # GlobalExceptionHandler (RFC 7807 ProblemDetail)
-├── security        # SecurityConfig, BronxJwtAuthFilter, JwtProperties, TenantContext, TenantContextHolder, CallerTokenHolder
+├── audit           # AiAuditLog, AuditOutcome, AiAuditLogRepository, AuditLogService, api/{AuditLogController, AuditLogApplicationService, AuditLogDto}
+├── security        # SecurityConfig, BronxJwtAuthFilter, TokenRevocationService, ProblemSecurityHandler, ToolAuthorizationService, JwtProperties, TenantContext, TenantContextHolder, CallerTokenHolder
 ├── provider        # BronxAiProviderProperties, OllamaProviderConfiguration, AiModelConfig, AiModelConfigRepository, ModelRoutingService
 ├── context         # ContextBuilder, ContextPolicy, ContextCompressor, ContextValidator, TokenEstimator
 ├── conversation    # api, domain/{AiConversation, AiMessage, repositories}, service/ConversationService
@@ -50,6 +53,7 @@ com.bronx.ai
 │   ├── api         # AgentController, AgentApplicationService, dto/{SubmitAgentRunRequest, AgentRunResponse, AgentStepDto}
 │   ├── domain      # AgentRunState, AgentStepType, AgentStepStatus, AgentVerificationStatus, AiAgentRun, AiAgentStep, repositories
 │   ├── state       # AgentStateMachine, StepCheckpointService, AgentRunContext, AgentRunContextHolder, AgentToolExecutionHook
+│   ├── verification# VerificationService, WriteToolVerifier, OrderWriteVerifier, StructuredOutputValidator, VerificationOutcome
 │   └── orchestrator# AgentProperties, AgentCheckpointAdvisor, AgentOrchestrator, AgentRecoveryService
 ├── reliability     # ResilienceProperties, CrmCircuitBreaker, RetryPolicyGuard
 └── observability   # PgVectorHealthIndicator

@@ -76,14 +76,14 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `REVIEW` | `COMPLETED`
   - [x] Short-term working history + rolling `CONVERSATION_SUMMARY` (`ConversationService`, `/api/v1/conversations`), user-preference & admin-only company memory with upsert replacement, TTL expiration, anti-staleness validator (`MemoryPolicyValidator`), `<untrusted_memory>` framing (`ContextBuilder`), strict `(company_id, user_id)` isolation (`/api/v1/memories`), and `46/46` passing tests.
 
 ### P05-00: Project 05 — Verification Failure
-- **Status**: `TODO`
+- **Status**: `COMPLETED`
 - **Acceptance Criteria**:
-  - [ ] `VerificationService`, read-after-write verification, invariant checks, structured output validation.
+  - [x] `VerificationService`, `WriteToolVerifier`, `OrderWriteVerifier` (read-after-write CRM `GET /v1/orders/{id}` outside TX + tenant/customer/items/status invariant checks + fail-closed missing verifier handling), `StructuredOutputValidator` (blank-answer guard + Jackson 3/Bean Validation JSON validator), `AgentOrchestrator` integration, and `58/58` passing tests.
 
 ### P06-00: Project 06 — Permission Failure
-- **Status**: `TODO`
+- **Status**: `COMPLETED`
 - **Acceptance Criteria**:
-  - [ ] RS256 JWT validation, `TenantContext`, RBAC, `ToolAuthorizationService`, audit logging, negative isolation tests.
+  - [x] RSA JWT `token_version` revocation (`TokenRevocationService`), RFC 7807 `401`/`403` security handlers (`ProblemSecurityHandler`), pre-execution RBAC gate (`ToolAuthorizationService` wired in `ToolExecutionService`), append-only scrubbed `ai_audit_logs` (`AuditLogService` + admin-only `GET /api/v1/audit-logs`), negative RBAC/IDOR tests, and `66/66` passing tests.
 
 ### P07-00: Project 07 — Looping
 - **Status**: `TODO`
