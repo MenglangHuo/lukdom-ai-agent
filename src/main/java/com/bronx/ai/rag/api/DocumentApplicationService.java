@@ -1,9 +1,10 @@
-package com.bronx.ai.api;
+package com.bronx.ai.rag.api;
 
-import com.bronx.ai.api.dto.DocumentResponse;
-import com.bronx.ai.api.dto.IngestDocumentRequest;
-import com.bronx.ai.api.dto.RagSearchRequest;
-import com.bronx.ai.api.dto.RagSearchResponse;
+import com.bronx.ai.common.exception.ResourceNotFoundException;
+import com.bronx.ai.rag.api.dto.DocumentResponse;
+import com.bronx.ai.rag.api.dto.IngestDocumentRequest;
+import com.bronx.ai.rag.api.dto.RagSearchRequest;
+import com.bronx.ai.rag.api.dto.RagSearchResponse;
 import com.bronx.ai.context.ContextBuilder;
 import com.bronx.ai.context.ContextPolicy;
 import com.bronx.ai.rag.config.RagProperties;
@@ -86,14 +87,14 @@ public class DocumentApplicationService {
     public DocumentResponse get(UUID id) {
         return ingestionService.getDocument(id)
                 .map(DocumentResponse::from)
-                .orElseThrow(() -> new GlobalExceptionHandler.ResourceNotFoundException(
+                .orElseThrow(() -> new ResourceNotFoundException(
                         "Document not found: " + id));
     }
 
     public void delete(UUID id) {
         boolean deleted = ingestionService.deleteDocument(id);
         if (!deleted) {
-            throw new GlobalExceptionHandler.ResourceNotFoundException("Document not found: " + id);
+            throw new ResourceNotFoundException("Document not found: " + id);
         }
     }
 

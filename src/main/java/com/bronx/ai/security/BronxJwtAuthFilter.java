@@ -99,6 +99,7 @@ public class BronxJwtAuthFilter extends OncePerRequestFilter {
         try {
             TenantContext tenantContext = verifyAndExtract(rawToken);
             TenantContextHolder.set(tenantContext);
+            CallerTokenHolder.set(rawToken);
 
             Set<SimpleGrantedAuthority> authorities = new HashSet<>();
             for (String perm : tenantContext.permissions()) {
@@ -115,9 +116,11 @@ public class BronxJwtAuthFilter extends OncePerRequestFilter {
             log.warn("JWT authentication failed: {}", ex.getMessage());
             SecurityContextHolder.clearContext();
             TenantContextHolder.clear();
+            CallerTokenHolder.clear();
             filterChain.doFilter(request, response);
         } finally {
             TenantContextHolder.clear();
+            CallerTokenHolder.clear();
         }
     }
 

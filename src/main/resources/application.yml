@@ -119,6 +119,13 @@ bronx:
       min-similarity-score: ${RAG_MIN_SIMILARITY:0.55}
       max-context-tokens: ${RAG_MAX_CONTEXT_TOKENS:4000}
       max-rag-context-tokens: ${RAG_MAX_RAG_CONTEXT_TOKENS:2000}
+    resilience:
+      max-read-retries: ${CRM_MAX_READ_RETRIES:2}
+      max-idempotent-write-retries: ${CRM_MAX_IDEMPOTENT_WRITE_RETRIES:1}
+      initial-backoff-ms: ${CRM_RETRY_INITIAL_BACKOFF_MS:150}
+      max-backoff-ms: ${CRM_RETRY_MAX_BACKOFF_MS:1500}
+      circuit-failure-threshold: ${CRM_CIRCUIT_FAILURE_THRESHOLD:5}
+      circuit-open-duration-seconds: ${CRM_CIRCUIT_OPEN_DURATION_SECONDS:30}
 
 logging:
   level:

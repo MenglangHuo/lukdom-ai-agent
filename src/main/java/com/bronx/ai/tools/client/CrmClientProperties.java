@@ -1,4 +1,4 @@
-package com.bronx.ai.config;
+package com.bronx.ai.tools.client;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;

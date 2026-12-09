@@ -89,14 +89,14 @@ Root package: `com.bronx.ai`
 
 | Package | Responsibility |
 |---|---|
-| `config` | Spring Boot configuration, typed `@ConfigurationProperties`, Jackson/HTTP/Redis/JPA setup |
+| `common` (`web`, `exception`) | Cross-cutting RFC 7807 `GlobalExceptionHandler` and domain-neutral HTTP/validation exceptions (`ResourceNotFoundException`, `DuplicateDocumentException`) |
 | `provider` | LLM provider abstraction, Ollama Cloud auth customizer, model routing, fallback policies |
 | `context` | `ContextBuilder`, `ContextPolicy`, `ContextCompressor`, `ContextValidator`, prompt templates, token budgets |
-| `rag` (`ingestion`, `chunking`, `embedding`, `retrieval`, `evaluation`) | Document ingestion, tenant-filtered `pgvector` retrieval, source attribution, retrieval evals |
-| `agent` (`orchestrator`, `planner`, `executor`, `state`, `workflow`) | End-to-end orchestration, planning, state transitions, checkpoints, idempotency |
+| `rag` (`api`, `api.dto`, `config`, `domain`, `embedding`, `ingestion`, `retrieval`) | Document ingestion, tenant-filtered `pgvector` retrieval, source attribution, document/search REST API & DTOs |
+| `agent` (`orchestrator`, `planner`, `executor`, `state`, `workflow`) | End-to-end orchestration, planning, state transitions, checkpoints, idempotency (Phase 3+) |
 | `memory` | Short-term conversation memory, long-term user preferences, company memory, TTL & isolation |
-| `tools` (`customer`, `product`, `inventory`, `order`, `invoice`, `payment`) | Typed Spring AI tools wrapping authorized Bronx CRM REST APIs |
-| `security` | Spring Security filter chain, RS256 JWT parsing, `TenantContext`, RBAC, `ToolAuthorizationService` |
+| `tools` (`api`, `api.dto`, `audit`, `client`, `customer`, `product`, `inventory`, `order`, `invoice`, `payment`) | Typed Spring AI tools wrapping authorized Bronx CRM REST APIs, `CrmClientProperties`, `BronxCrmClient`, execution audit, and inspection API |
+| `security` | Spring Security filter chain, RS256/RS512 JWT parsing, `TenantContext`, RBAC, `CallerTokenHolder`, `ToolAuthorizationService` |
 | `reliability` | Timeouts, bounded retries, circuit breakers, loop/budget guardrails, idempotency locks |
 | `approval` | Risk classification, human-in-the-loop approval lifecycle, expiration, escalation queue |
 | `observability` | Health indicators, OpenTelemetry spans, token/cost usage recording, structured logging |

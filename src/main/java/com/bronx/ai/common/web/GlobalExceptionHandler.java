@@ -1,5 +1,7 @@
-package com.bronx.ai.api;
+package com.bronx.ai.common.web;
 
+import com.bronx.ai.common.exception.DuplicateDocumentException;
+import com.bronx.ai.common.exception.ResourceNotFoundException;
 import com.bronx.ai.rag.embedding.EmbeddingService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -103,17 +105,5 @@ public class GlobalExceptionHandler {
         detail.setTitle("Internal Server Error");
         detail.setType(URI.create("urn:bronx:ai:error:internal"));
         return detail;
-    }
-
-    public static final class ResourceNotFoundException extends RuntimeException {
-        public ResourceNotFoundException(String message) {
-            super(message);
-        }
-    }
-
-    public static final class DuplicateDocumentException extends RuntimeException {
-        public DuplicateDocumentException(String message) {
-            super(message);
-        }
     }
 }

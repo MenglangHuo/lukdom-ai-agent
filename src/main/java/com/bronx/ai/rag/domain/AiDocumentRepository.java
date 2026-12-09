@@ -1,4 +1,4 @@
-package com.bronx.ai.rag.repository;
+package com.bronx.ai.rag.domain;
 
 import com.bronx.ai.rag.domain.AiDocument;
 import org.springframework.data.domain.Page;

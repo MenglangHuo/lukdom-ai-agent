@@ -12,7 +12,7 @@
 |---|---|---|---|---|
 | **Phase 0** | Project Foundation | Environment, architecture, docs, schema, build & health baseline | All 13 `ai_*` tables (Flyway V1) | `COMPLETED` |
 | **Project 01** | Context Failure | Missing, noisy, truncated, prompt-injected, or cross-tenant RAG context | `ai_documents`, `ai_document_chunks` | `COMPLETED` |
-| **Project 02** | Tool Failure | Flaky, untyped, unverified, or cascading CRM tool failures | `ai_tool_executions` | `TODO` |
+| **Project 02** | Tool Failure | Flaky, untyped, unverified, or cascading CRM tool failures | `ai_tool_executions` | `COMPLETED` |
 | **Project 03** | State Failure | Lost progress, duplicate writes, non-recoverable crashes | `ai_agent_runs`, `ai_agent_steps` | `TODO` |
 | **Project 04** | Memory Failure | Stale preferences, memory drift, cross-tenant memory leaks | `ai_conversations`, `ai_messages`, `ai_memories` | `TODO` |
 | **Project 05** | Verification Failure | Hallucinated or unverified write success claims | `ai_tool_executions`, `ai_agent_runs` | `TODO` |
@@ -63,16 +63,16 @@ LLMs fail silently when given **too little context** (hallucination), **too much
 
 ---
 
-## Project 02 — Tool Failure (`TODO`)
+## Project 02 — Tool Failure (`COMPLETED`)
 
 ### 1. The Failure Mode
 Agents calling external CRM APIs encounter **HTTP timeouts, 502/503 spikes, rate limits (429), malformed LLM arguments**, or **cascading retries** that overload the CRM backend. Worse, naive agents hallucinate success (*"Order created!"*) when a tool call silently failed or timed out.
 
-### 2. What We Will Build
-- **Typed CRM Client Layer (`com.bronx.ai.tools.client`)**: Dedicated `RestClient` for Bronx CRM (`CrmClientProperties`) that propagates the caller's verified JWT (`Authorization: Bearer ...`) and `X-Idempotency-Key`, never sharing credentials with LLM providers.
-- **CRM Domain Tool Registry (`com.bronx.ai.tools.*`)**: Spring AI `@Tool` definitions grouped by domain (`customer`, `product`, `inventory`, `order`, `invoice`, `payment`), each returning a strongly typed sealed result envelope (`ToolResult`: `SUCCESS`, `ERROR`, `RETRYABLE_ERROR`, `UNAUTHORIZED`).
-- **Tool Metadata & Classification**: Every tool declares `toolName`, required CRM permissions, and `RiskLevel` (`READ_ONLY`, `LOW_RISK_WRITE`, `HIGH_RISK_WRITE`, `FINANCIAL_MUTATION`).
-- **Resilience Wrappers (`com.bronx.ai.reliability`)**: Per-tool connect/read timeouts, bounded exponential-backoff retries (**only** for idempotent `READ_ONLY` tools or writes carrying an idempotency key), circuit breaker per CRM downstream group, and persistence of every invocation to `ai_tool_executions`.
+### 2. What Was Built & Verified
+- **Typed CRM Client & Token Propagation (`com.bronx.ai.tools.client`, `com.bronx.ai.security`)**: `CallerTokenHolder` (thread-local cleared in `BronxJwtAuthFilter` `finally`), `BronxCrmClient` using isolated `RestClient` + `JdkClientHttpRequestFactory` timeouts from `CrmClientProperties`, propagating `Authorization: Bearer <jwt>` and `Idempotency-Key`, unwrapping Bronx CRM `ApiResponse<T>` envelopes, and classifying `401/403`, `429/5xx`/timeouts, `4xx`, and malformed JSON.
+- **CRM Domain Tool Registry (`com.bronx.ai.tools.*`)**: `ToolRiskLevel`, sealed `ToolResult<T>` (`Success`, `Error`, `RetryableError`, `Unauthorized`), `ToolDescriptor`, `CrmToolModule`, and `ToolRegistry` (Spring AI 2.0.3 `MethodToolCallbackProvider`) wrapping 6 CRM tool modules: `CustomerTools`, `ProductTools`, `InventoryTools`, `OrderTools`, `InvoiceTools`, and `PaymentTools` with Bean Validation + path-traversal `@Pattern` guards.
+- **Resilience & Tool Execution Audit (`com.bronx.ai.reliability`, `com.bronx.ai.tools.audit`)**: `ResilienceProperties`, `CrmCircuitBreaker` (per-domain `CLOSED -> OPEN -> HALF_OPEN`), `RetryPolicyGuard` (retries transient errors only on `READ_ONLY` or writes with explicit `idempotencyKey`), `AiAgentRunStub`, `AiToolExecution` (persisted to `ai_tool_executions` outside the HTTP call transaction), and `ToolExecutionService`.
+- **Inspection API & Verification**: `ToolApplicationService`, thin `ToolController` (`/api/v1/tools`, `/api/v1/tools/executions`), plus `32/32` passing tests including `CrmCircuitBreakerTest`, `RetryPolicyGuardTest`, and Testcontainers + embedded HTTP `ToolFailureIntegrationTest` covering real `ReadTimeoutException`, `503` retry recovery, circuit-breaker fast-fail, `403`, malformed JSON, path traversal, and cross-tenant isolation.
 
 ### 3. AI Engineering Concepts & System Design Logic
 - **Typed Tool Contracts & Schema Grounding**: LLMs emit JSON arguments matching Java `record` schemas. Strict Bean Validation before HTTP dispatch catches hallucinated IDs, negative quantities, or missing currency codes *before* touching CRM APIs.

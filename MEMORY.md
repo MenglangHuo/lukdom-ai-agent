@@ -56,21 +56,26 @@ Verified against local runtime, official Spring documentation, and Maven Central
   - **Security Bootstrap & Admin RBAC**: `JwtProperties`, `TenantContext` (`isCompanyAdminOrHasPermission`), `TenantContextHolder`, `BronxJwtAuthFilter` (RSA RS256/RS384/RS512 aligned with Bronx CRM claims, fail-closed when key is empty).
   - **RAG Pipeline & Document Management**: `RagProperties` (`768`-dim `nomic-embed-text`), `AiDocument` (with `DOCX` source type), `AiDocumentChunk` (`@JdbcTypeCode(SqlTypes.JSON)`), `AiDocumentRepository`, `AiDocumentChunkRepository`, `DocumentVectorStore` (tenant-scoped `JdbcClient` pgvector cosine search; `PgVectorStoreAutoConfiguration` excluded), `DocumentTextExtractor` (`spring-ai-tika-document-reader` for PDF/DOCX/TXT/MD), `ChunkingService`, `EmbeddingService`, `DocumentIngestionService` (split short TXs around slow embedding calls, `updateDocument` preserving active v1 chunks if replacement embedding fails, admin-only mutations), `DocumentRetrievalService`.
   - **Context Engineering**: `TokenEstimator`, `ContextPolicy`, `ContextValidator` (prompt-injection detection + boundary escaping), `ContextCompressor`, `ContextBuilder`, versioned templates (`prompts/rag-system.st`, `prompts/rag-user.st`).
-  - **REST API & Tests**: `GlobalExceptionHandler` (`ProblemDetail` incl. `403`, `409`, `413`, `503`), `DocumentApplicationService` (thin orchestration facade), `DocumentController` (pure HTTP router for `/api/v1/documents`, `/upload`, `PUT /{id}`, `PUT /{id}/upload`, `/search`), `24/24` tests passing.
+  - **REST API & Tests**: `common.web.GlobalExceptionHandler` (`ProblemDetail` incl. `403`, `409`, `413`, `503`), `common.exception` (`ResourceNotFoundException`, `DuplicateDocumentException`), `rag.api.DocumentApplicationService` (thin orchestration facade), `rag.api.DocumentController` (pure HTTP router for `/api/v1/documents`, `/upload`, `PUT /{id}`, `PUT /{id}/upload`, `/search`), `rag.domain` (entities + JPA repositories co-located), `24/24` tests passing.
+- **Project 02 — Tool Failure (`COMPLETED` & Verified)**:
+  - **CRM Client & Token Propagation**: `CallerTokenHolder` (cleared in `BronxJwtAuthFilter` `finally`), `tools.client.CrmClientProperties`, `BronxCrmClient` (isolated `RestClient` + `JdkClientHttpRequestFactory` timeouts, unwraps CRM `ApiResponse<T>`, propagates `Authorization` & `Idempotency-Key`).
+  - **Resilience & Tool Execution Audit**: `ResilienceProperties`, `CrmCircuitBreaker` (per-domain `CLOSED`/`OPEN`/`HALF_OPEN`), `RetryPolicyGuard` (retries only transient `READ_ONLY` or keyed writes), `AiAgentRunStub`, `AiToolExecution` (`ai_tool_executions`), `ToolExecutionService` (validation, split short TXs, typed `ToolResult<T>`).
+  - **CRM Domain Tools & API**: `ToolRiskLevel`, `ToolResult`, `ToolDescriptor`, `CrmToolModule`, `ToolRegistry` (`MethodToolCallbackProvider`), `CustomerTools`, `ProductTools`, `InventoryTools`, `OrderTools`, `InvoiceTools`, `PaymentTools`, `tools.api.ToolApplicationService`, thin `tools.api.ToolController` (`/api/v1/tools`), `32/32` total tests passing.
 
 ## 6. Current Implementation Progress
 
-- **Completed Milestones**: Phase 0 (Foundation) and Project 01 (Context Failure).
-- **Next Recommended Milestone**: Project 02 — Tool Failure (CRM REST client, typed Spring AI `@Tool` registry, timeouts/retries/circuit breaker, `ai_tool_executions` logging).
+- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), plus pre-Phase-3 domain/feature package refactor (eliminated global `api` and `config` buckets; co-located repositories with `rag.domain`; verified `32/32` tests).
+- **Next Recommended Milestone**: Project 03 — State Failure (`ai_agent_runs` state machine `NEW -> PLANNING -> WAITING_APPROVAL -> EXECUTING -> VERIFYING -> COMPLETED / FAILED`, `ai_agent_steps` checkpointing, idempotency keys, crash recovery).
 
 ## 7. Known Bugs and Limitations
 
 - `BronxJwtAuthFilter` validates RSA signature, `exp`, `nbf`, `iss`, `tokenUse`, `companyId`, and `sub`, but `token_version` (`stamp`) revocation checking and `ToolAuthorizationService` + `ai_audit_logs` are scheduled for Project 06.
-- `ChunkingService` uses deterministic character-based sliding windows (`1200` chars / `120` overlap) rather than a model-specific BPE tokenizer.
+- `AiAgentRunStub` anchors standalone tool calls to `ai_agent_runs` until Project 03 replaces it with the persistent state machine.
+- `Page<...>` serialization in `DocumentController` and `ToolController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
 
 ## 8. Pending Tasks
 
-- User review of Project 01 and approval to proceed to **Project 02 — Tool Failure** (`P02-00`).
+- User review of Project 02 and approval to proceed to **Project 03 — State Failure** (`P03-00`).
 
 ## 9. Important Lessons Learned
 
@@ -80,9 +85,9 @@ Verified against local runtime, official Spring documentation, and Maven Central
   - `UserDetailsServiceAutoConfiguration` lives in `org.springframework.boot.security.autoconfigure` and should be excluded in stateless API services to remove the auto-generated dev password.
   - Testcontainers `2.0.5` is managed by Boot `4.1.3` under new artifact IDs `testcontainers-junit-jupiter` and `testcontainers-postgresql` (using non-generic `org.testcontainers.postgresql.PostgreSQLContainer`).
 - **Hibernate 7 `ddl-auto: validate` + PostgreSQL `jsonb` / `pgvector`**: Map `jsonb` String fields with `@JdbcTypeCode(SqlTypes.JSON)` and keep `vector(768)` columns in a dedicated `JdbcClient` store (`DocumentVectorStore`) rather than forcing custom Hibernate vector types on regular JPA entities.
-- **Bronx CRM JWT Alignment**: Real Bronx CRM tokens (`../crm`) use `RS512`, `companyId` (camelCase), `authorities`, `tokenUse: "access"`, and `sub` formatted as `<userId>:<userType>` (`ActorSubject`).
+- **Bronx CRM Contract Alignment**: CRM `OrderController`/`PaymentController` use `Idempotency-Key` (not `X-Idempotency-Key`) and `ApiResponse<T>` envelopes; CRM JWTs (`../crm`) use `RS512`, `companyId`, `authorities`, `tokenUse: "access"`, and `<userId>:<userType>` subjects.
+- **Spring DI Multi-Constructor Rule**: When a Spring bean has a second test-only constructor (like `CrmCircuitBreaker`), annotate the primary constructor with `@Autowired` so Spring doesn't look for a default `<init>()`.
 - **Spring AI 2.0.3 Ollama Cloud**: `OllamaApi` uses `OllamaApi.builder()` and has no built-in API key property; isolating `Authorization: Bearer <key>` on a dedicated `OllamaApi` bean supports both Ollama Cloud and local Ollama without leaking keys onto shared HTTP clients.
-- **Port Isolation**: `crm-postgres` (`54323`) and `crm-redis` (`63790`) are already running locally; dedicated loopback ports (`54329`, `63799`, `8095`) coexist cleanly.
 
 ## 10. Last Updated Date
 

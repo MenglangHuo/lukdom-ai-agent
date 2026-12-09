@@ -1,4 +1,4 @@
-package com.bronx.ai.api.dto;
+package com.bronx.ai.rag.api.dto;
 
 import com.bronx.ai.rag.domain.AiDocument;
 import jakarta.validation.constraints.NotBlank;

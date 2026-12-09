@@ -1,9 +1,9 @@
-package com.bronx.ai.api;
+package com.bronx.ai.rag.api;
 
-import com.bronx.ai.api.dto.DocumentResponse;
-import com.bronx.ai.api.dto.IngestDocumentRequest;
-import com.bronx.ai.api.dto.RagSearchRequest;
-import com.bronx.ai.api.dto.RagSearchResponse;
+import com.bronx.ai.rag.api.dto.DocumentResponse;
+import com.bronx.ai.rag.api.dto.IngestDocumentRequest;
+import com.bronx.ai.rag.api.dto.RagSearchRequest;
+import com.bronx.ai.rag.api.dto.RagSearchResponse;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;

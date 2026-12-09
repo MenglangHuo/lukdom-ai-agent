@@ -1,4 +1,4 @@
-package com.bronx.ai.api.dto;
+package com.bronx.ai.rag.api.dto;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;

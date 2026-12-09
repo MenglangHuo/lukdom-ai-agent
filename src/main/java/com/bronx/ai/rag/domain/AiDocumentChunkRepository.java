@@ -1,4 +1,4 @@
-package com.bronx.ai.rag.repository;
+package com.bronx.ai.rag.domain;
 
 import com.bronx.ai.rag.domain.AiDocumentChunk;
 import org.springframework.data.jpa.repository.JpaRepository;

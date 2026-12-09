@@ -61,9 +61,9 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `REVIEW` | `COMPLETED`
   - [x] PDF/DOCX/TXT ingestion (`TikaDocumentReader`), chunking, embedding, admin-only CRUD + update replacement, tenant-filtered `pgvector` retrieval (`DocumentVectorStore`), REST API (`/api/v1/documents`), and `24/24` unit + Testcontainers integration/security/evaluation tests passing.
 
 ### P02-00: Project 02 — Tool Failure
-- **Status**: `TODO`
+- **Status**: `COMPLETED`
 - **Acceptance Criteria**:
-  - [ ] Authorized CRM API client, typed tool registry (customer, product, inventory, order, invoice, payment), resilience (timeout/retry/circuit breaker), execution logging.
+  - [x] Authorized CRM API client (`BronxCrmClient` with `CallerTokenHolder` + `Idempotency-Key`), typed tool registry (`ToolRegistry`, `CustomerTools`, `ProductTools`, `InventoryTools`, `OrderTools`, `InvoiceTools`, `PaymentTools`), resilience (`CrmCircuitBreaker`, `RetryPolicyGuard`, timeouts), execution logging (`AiToolExecution`, `ToolExecutionService`), and `32/32` passing tests.
 
 ### P03-00: Project 03 — State Failure
 - **Status**: `TODO`

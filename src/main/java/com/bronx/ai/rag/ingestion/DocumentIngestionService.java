@@ -1,13 +1,13 @@
 package com.bronx.ai.rag.ingestion;
 
-import com.bronx.ai.api.GlobalExceptionHandler.DuplicateDocumentException;
-import com.bronx.ai.api.GlobalExceptionHandler.ResourceNotFoundException;
+import com.bronx.ai.common.exception.DuplicateDocumentException;
+import com.bronx.ai.common.exception.ResourceNotFoundException;
 import com.bronx.ai.rag.config.RagProperties;
 import com.bronx.ai.rag.domain.AiDocument;
 import com.bronx.ai.rag.domain.AiDocumentChunk;
+import com.bronx.ai.rag.domain.AiDocumentChunkRepository;
+import com.bronx.ai.rag.domain.AiDocumentRepository;
 import com.bronx.ai.rag.embedding.EmbeddingService;
-import com.bronx.ai.rag.repository.AiDocumentChunkRepository;
-import com.bronx.ai.rag.repository.AiDocumentRepository;
 import com.bronx.ai.rag.retrieval.DocumentVectorStore;
 import com.bronx.ai.security.TenantContext;
 import com.bronx.ai.security.TenantContextHolder;
