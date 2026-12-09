@@ -2,7 +2,7 @@
 
 `crm-ai-agent` is built incrementally across **Phase 0 (Foundation)** followed by **10 focused reliability and AI engineering projects**. Each project targets a distinct production failure mode of agentic AI systems and teaches both the **concrete Spring Boot / Spring AI implementation steps** and the **underlying AI engineering & distributed systems design logic**.
 
-> **Truthfulness Note**: **Phase 0** through **Project 06** are `COMPLETED` and verified (`66/66` tests passing). Projects 07–10 are `TODO` architectural blueprints aligned with our Flyway V1–V3 schema and `ARCHITECTURE.md`.
+> **Truthfulness Note**: **Phase 0** through **Project 07** are `COMPLETED` and verified (`73/73` tests passing). Projects 08–10 are `TODO` architectural blueprints aligned with our Flyway V1–V3 schema and `ARCHITECTURE.md`.
 
 ---
 
@@ -17,7 +17,7 @@
 | **Project 04** | Memory Failure | Stale preferences, memory drift, cross-tenant memory leaks | `ai_conversations`, `ai_messages`, `ai_memories` | `COMPLETED` |
 | **Project 05** | Verification Failure | Hallucinated or unverified write success claims | `ai_tool_executions`, `ai_agent_runs` | `COMPLETED` |
 | **Project 06** | Permission Failure | Cross-tenant IDOR, unauthorized tool calls, privilege escalation | `ai_audit_logs` | `COMPLETED` |
-| **Project 07** | Looping | Unbounded tool loops, runaway token/cost burn, stuck agents | `ai_agent_runs`, `ai_usage_records` | `TODO` |
+| **Project 07** | Looping | Unbounded tool loops, runaway token/cost burn, stuck agents | `ai_agent_runs`, `ai_usage_records` | `COMPLETED` |
 | **Project 08** | Scope Drift | Unintended side effects or unauthorized task expansion | `ai_agent_runs`, `ai_agent_steps` | `TODO` |
 | **Project 09** | Bad Escalation | Silent high-risk execution or self-approved sensitive actions | `ai_approvals`, `ai_audit_logs` | `TODO` |
 | **Project 10** | Coordination Failure | Corrupted shared state, concurrent duplicate operations | `ai_agent_runs`, Redis locks, OTel | `TODO` |
@@ -160,20 +160,21 @@ In multi-tenant SaaS, a user from Company A tricks the agent (via prompt injecti
 
 ---
 
-## Project 07 — Looping (`TODO`)
+## Project 07 — Looping (`COMPLETED`)
 
 ### 1. The Failure Mode
 An agent encounters an ambiguous tool error (e.g., *"Customer not found"* or validation error) and keeps retrying the exact same tool call 40 times in a `while` loop, burning thousands of LLM tokens, exhausting rate limits, and hanging the HTTP request for minutes.
 
-### 2. What We Will Build
+### 2. What We Built
 - **Execution Guardrails (`com.bronx.ai.reliability.guard`)**:
-  - Per-run budget configuration bound to `ai_agent_runs`:
-    - `maxIterations` (e.g., `8` reasoning turns)
-    - `maxToolCalls` (e.g., `15` total tool calls)
-    - `maxDuplicateCalls` (same `toolName` + canonical normalized arguments hash repeated $> 2$ times)
-    - `maxTokenBudget` (tracked cumulatively via `ai_usage_records`)
-    - `maxRunDuration` (wall-clock timeout deadline)
-- **Deterministic Stop & Explain**: When any guardrail trips, execution halts immediately, records the termination reason in `ai_agent_runs.error_message` / `ai_agent_steps`, and returns a helpful explanation of what succeeded, what stalled, and what the user should clarify.
+  - `LoopGuardProperties` (`bronx.ai.guard`), `RunBudgetTracker`, `LoopGuardContextHolder`, and `ExecutionLoopGuard` enforcing per-run budgets across `AgentCheckpointAdvisor` and `ToolExecutionService`:
+    - `AgentProperties.maxToolIterations` (`6` reasoning turns default)
+    - `maxToolCallsPerRun` (`12` total tool calls default)
+    - `maxDuplicateCalls` (`2` identical `toolName` + lexicographically sorted canonical JSON SHA-256 hash)
+    - `maxTokenBudgetPerRun` (`32000` cumulative tokens via `ai_usage_records`)
+    - `maxRunDurationSeconds` (`45s` wall-clock timeout deadline)
+- **LLM Usage Telemetry (`com.bronx.ai.observability`)**: `AiUsageRecord`, `AiUsageRecordRepository`, `UsageTrackingService`, and tenant-scoped `GET /api/v1/usage`.
+- **Deterministic Stop & Explain**: When any guardrail trips, `ToolExecutionService` marks the tool execution `CANCELLED` (0 CRM calls), `LoopGuardException` halts Spring AI immediately, `AgentOrchestrator` records `LOOP_GUARD_TRIGGERED` in `ai_audit_logs` and transitions `ai_agent_runs` to `FAILED` with a clear stop explanation.
 
 ### 3. AI Engineering Concepts & System Design Logic
 - **Bounded ReAct Execution**: ReAct (Reason + Act) loops are Turing-incomplete only when bounded by hard monotonic counters (`iteration_count`, `tool_call_count`, wall-clock deadline).

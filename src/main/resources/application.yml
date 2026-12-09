@@ -132,6 +132,11 @@ bronx:
       max-tool-iterations: ${AGENT_MAX_TOOL_ITERATIONS:6}
       recovery-stale-seconds: ${AGENT_RECOVERY_STALE_SECONDS:120}
       include-rag-by-default: ${AGENT_INCLUDE_RAG_BY_DEFAULT:true}
+    guard:
+      max-tool-calls-per-run: ${GUARD_MAX_TOOL_CALLS_PER_RUN:12}
+      max-duplicate-calls: ${GUARD_MAX_DUPLICATE_CALLS:2}
+      max-token-budget-per-run: ${GUARD_MAX_TOKEN_BUDGET_PER_RUN:32000}
+      max-run-duration-seconds: ${GUARD_MAX_RUN_DURATION_SECONDS:45}
     memory:
       max-history-messages: ${MEMORY_MAX_HISTORY_MESSAGES:10}
       summary-trigger-messages: ${MEMORY_SUMMARY_TRIGGER_MESSAGES:16}

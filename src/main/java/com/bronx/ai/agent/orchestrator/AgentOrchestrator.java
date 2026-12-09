@@ -20,13 +20,18 @@ import com.bronx.ai.conversation.domain.ConversationStatus;
 import com.bronx.ai.conversation.service.ConversationService;
 import com.bronx.ai.common.exception.InvalidStateTransitionException;
 import com.bronx.ai.memory.service.MemoryService;
+import com.bronx.ai.observability.UsageTrackingService;
 import com.bronx.ai.provider.ModelRoutingService;
 import com.bronx.ai.rag.config.RagProperties;
 import com.bronx.ai.rag.retrieval.DocumentRetrievalService;
 import com.bronx.ai.rag.retrieval.RetrievedChunk;
+import com.bronx.ai.reliability.guard.ExecutionLoopGuard;
+import com.bronx.ai.reliability.guard.LoopGuardContextHolder;
+import com.bronx.ai.reliability.guard.LoopGuardException;
 import com.bronx.ai.security.TenantContext;
 import com.bronx.ai.security.TenantContextHolder;
 import com.bronx.ai.tools.ToolRegistry;
+import com.bronx.ai.tools.ToolRiskLevel;
 import com.bronx.ai.tools.audit.AiToolExecution;
 import com.bronx.ai.tools.audit.AiToolExecutionRepository;
 import org.slf4j.Logger;
@@ -50,8 +55,8 @@ import java.util.UUID;
 /**
  * Durable, checkpointed Spring AI orchestrator executing the lifecycle:
  * {@code NEW -> PLANNING -> EXECUTING -> VERIFYING -> COMPLETED | FAILED}
- * with Project 04 multi-turn conversation history and non-authoritative memory injection,
- * plus Project 05 read-after-write verification and Project 06 audit logging.
+ * with Project 04 memory/history, Project 05 read-after-write verification,
+ * Project 06 audit logging, and Project 07 execution/token loop guards.
  */
 @Service
 public class AgentOrchestrator {
@@ -70,6 +75,8 @@ public class AgentOrchestrator {
     private final VerificationService verificationService;
     private final StructuredOutputValidator structuredOutputValidator;
     private final AuditLogService auditLogService;
+    private final ExecutionLoopGuard executionLoopGuard;
+    private final UsageTrackingService usageTrackingService;
     private final RagProperties ragProperties;
     private final AgentProperties agentProperties;
     private final JsonMapper jsonMapper;
@@ -87,6 +94,8 @@ public class AgentOrchestrator {
             VerificationService verificationService,
             StructuredOutputValidator structuredOutputValidator,
             AuditLogService auditLogService,
+            ExecutionLoopGuard executionLoopGuard,
+            UsageTrackingService usageTrackingService,
             RagProperties ragProperties,
             AgentProperties agentProperties,
             JsonMapper jsonMapper
@@ -103,6 +112,8 @@ public class AgentOrchestrator {
         this.verificationService = verificationService;
         this.structuredOutputValidator = structuredOutputValidator;
         this.auditLogService = auditLogService;
+        this.executionLoopGuard = executionLoopGuard;
+        this.usageTrackingService = usageTrackingService;
         this.ragProperties = ragProperties;
         this.agentProperties = agentProperties;
         this.jsonMapper = jsonMapper;
@@ -234,6 +245,7 @@ public class AgentOrchestrator {
                 .toList();
 
         AgentRunContextHolder.set(new AgentRunContext(runId, companyId, userId, priorSuccessfulTools, jsonMapper));
+        executionLoopGuard.openTracker(runId, companyId, agentProperties.maxToolIterations());
         try {
             AiAgentRun current = initialRun;
 
@@ -276,12 +288,54 @@ public class AgentOrchestrator {
             }
 
             return current;
+        } catch (LoopGuardException loopEx) {
+            return handleLoopGuardTermination(runId, companyId, userId, loopEx);
         } catch (RuntimeException ex) {
             stateMachine.markFailedSafely(runId, companyId, ex.getMessage());
             throw ex;
         } finally {
+            LoopGuardContextHolder.clear();
             AgentRunContextHolder.clear();
         }
+    }
+
+    private AiAgentRun handleLoopGuardTermination(
+            UUID runId, long companyId, long userId, LoopGuardException loopEx) {
+        String clientIp = TenantContextHolder.isPresent() ? TenantContextHolder.get().clientIp() : null;
+        auditLogService.recordEvent(
+                companyId,
+                userId,
+                runId,
+                "LOOP_GUARD_TRIGGERED",
+                "agent_run",
+                runId.toString(),
+                AuditOutcome.FAILED,
+                clientIp,
+                Map.of(
+                        "stopReason", loopEx.getReason().name(),
+                        "iterations", loopEx.getIterationsCompleted(),
+                        "toolCalls", loopEx.getToolCallsCompleted(),
+                        "tokensUsed", loopEx.getTokensUsed(),
+                        "detail", loopEx.getMessage() != null ? loopEx.getMessage() : "Loop guard tripped"));
+
+        boolean hasWriteExecutions = toolExecutionRepository
+                .findByCompanyIdAndRunIdOrderByCreatedAtAsc(companyId, runId)
+                .stream()
+                .anyMatch(exec -> exec.getRiskLevel() != ToolRiskLevel.READ_ONLY);
+
+        AgentVerificationStatus verificationStatus = hasWriteExecutions
+                ? AgentVerificationStatus.FAILED
+                : AgentVerificationStatus.NOT_REQUIRED;
+
+        return stateMachine.transition(
+                runId,
+                companyId,
+                AgentRunState.FAILED,
+                null,
+                verificationStatus,
+                null,
+                loopEx.getMessage()
+        );
     }
 
     private ContextCheckpointSnapshot resolveOrExecuteContextStep(
@@ -378,7 +432,18 @@ public class AgentOrchestrator {
             List<Message> historyMessages = conversationService.loadRecentSpringAiMessages(
                     companyId, userId, conversationId);
 
-            AgentCheckpointAdvisor checkpointAdvisor = new AgentCheckpointAdvisor(runId, companyId, stateMachine);
+            ModelRoutingService.ResolvedChatRoute resolvedRoute =
+                    modelRoutingService.resolveChatRoute(companyId);
+            AgentCheckpointAdvisor checkpointAdvisor =
+                    new AgentCheckpointAdvisor(
+                            runId,
+                            companyId,
+                            userId,
+                            resolvedRoute.provider(),
+                            resolvedRoute.modelName(),
+                            stateMachine,
+                            executionLoopGuard,
+                            usageTrackingService);
             ModelRoutingService.RoutedChatClient routed = modelRoutingService.openChatClient(
                     companyId, List.of(checkpointAdvisor), List.of(toolRegistry.callbacks()));
 

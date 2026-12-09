@@ -76,21 +76,24 @@ Verified against local runtime, official Spring documentation, and Maven Central
 - **Project 06 — Permission Failure (`COMPLETED` & Verified)**:
   - **Audit Trail (`com.bronx.ai.audit`)**: `AiAuditLog`, `AuditOutcome` (`ALLOWED`, `DENIED`, `SUCCESS`, `FAILED`, `ESCALATED`), `AiAuditLogRepository`, `AuditLogService` (append-only `REQUIRES_NEW` persistence with PII/secret scrubbing in `details`), and admin-only `GET /api/v1/audit-logs` (`AuditLogController` / `AuditLogApplicationService` requiring Company Admin or `AUDIT:READ`).
   - **Revocation, Handlers & Tool RBAC (`com.bronx.ai.security`)**: `TokenRevocationService` (Redis `ai:{companyId}:auth:token-version:{userId}` + `users.token_version` fallback), `ProblemSecurityHandler` (RFC 7807 JSON `401` / `403` + `HTTP_ACCESS_DENIED` logging), `BronxJwtAuthFilter` (`tokenVersion` & `clientIp` extraction + `TOKEN_REVOKED` audit logs), `ToolAuthorizationService` (pre-execution RBAC enforcement wired into `ToolExecutionService` with `0` CRM calls and `DENIED` audit/execution rows on unauthorized tool calls), plus `AgentOrchestrator` `WRITE_VERIFICATION_RESULT` audit logging (`66/66` total tests passing).
+- **Project 07 — Looping (`COMPLETED` & Verified)**:
+  - **Execution Guardrails (`com.bronx.ai.reliability.guard`)**: `LoopGuardProperties` (`bronx.ai.guard`), `LoopStopReason` (`MAX_ITERATIONS_EXCEEDED`, `MAX_TOOL_CALLS_EXCEEDED`, `DUPLICATE_TOOL_LOOP`, `TOKEN_BUDGET_EXCEEDED`, `RUN_TIMEOUT_EXCEEDED`), `LoopGuardException`, `RunBudgetTracker`, `LoopGuardContextHolder`, and `ExecutionLoopGuard` (with lexicographically sorted canonical JSON SHA-256 duplicate-tool loop detection), enforced across `AgentCheckpointAdvisor`, `ToolExecutionService` (persisting `CANCELLED` rows with `0` CRM calls on trip), and `AgentOrchestrator` (`LOOP_GUARD_TRIGGERED` audit + `FAILED` explainable termination).
+  - **Usage & Cost Telemetry (`com.bronx.ai.observability`)**: `AiUsageRecord`, `AiUsageRecordRepository`, `UsageTrackingService` (persisting `ai_usage_records` in short TXs), and tenant-scoped `GET /api/v1/usage` (`UsageController` / `UsageApplicationService` / `UsageRecordDto`), `73/73` total tests passing.
 
 ## 6. Current Implementation Progress
 
-- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), Project 03 (State Failure), Project 04 (Memory Failure), Project 05 (Verification Failure), and Project 06 (Permission Failure).
-- **Next Recommended Milestone**: Project 07 — Looping (`maxIterations`, `maxToolCalls`, duplicate-call SHA-256 cycle detection, execution timeout, token budget tracking in `ai_usage_records`).
+- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), Project 03 (State Failure), Project 04 (Memory Failure), Project 05 (Verification Failure), Project 06 (Permission Failure), and Project 07 (Looping).
+- **Next Recommended Milestone**: Project 08 — Scope Drift (intent classification, dynamic per-intent tool allowlists hiding write tools from read-only prompts, plan/scope validation).
 
 ## 7. Known Bugs and Limitations
 
 - `AiAgentRunStub` remains only as a fallback anchor when `@Tool` methods are executed standalone outside an active `AgentOrchestrator` run.
 - Only `createDraftOrder` currently has a `WriteToolVerifier` (`OrderWriteVerifier`); adding new non-`READ_ONLY` write tools requires registering a paired `WriteToolVerifier` (otherwise `VerificationService` fails closed).
-- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, `ConversationController`, and `AuditLogController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
+- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, `ConversationController`, `AuditLogController`, and `UsageController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
 
 ## 8. Pending Tasks
 
-- User review of Project 06 and approval to proceed to **Project 07 — Looping** (`P07-00`).
+- User review of Project 07 and approval to proceed to **Project 08 — Scope Drift** (`P08-00`).
 
 ## 9. Important Lessons Learned
 

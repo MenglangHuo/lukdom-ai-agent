@@ -3,6 +3,8 @@ package com.bronx.ai.tools.audit;
 import com.bronx.ai.reliability.RetryPolicyGuard;
 import com.bronx.ai.reliability.RetryPolicyGuard.CircuitOpenException;
 import com.bronx.ai.reliability.RetryPolicyGuard.ExhaustedTransientException;
+import com.bronx.ai.reliability.guard.ExecutionLoopGuard;
+import com.bronx.ai.reliability.guard.LoopGuardException;
 import com.bronx.ai.security.TenantContext;
 import com.bronx.ai.security.TenantContextHolder;
 import com.bronx.ai.security.ToolAuthorizationService;
@@ -33,8 +35,9 @@ import java.util.stream.Collectors;
 
 /**
  * Executes CRM tool invocations inside {@link RetryPolicyGuard} after enforcing server-side
- * {@link ToolAuthorizationService} checks, and persists full tenant-scoped audit trails to
- * {@code ai_tool_executions} without holding DB transactions open across outbound CRM HTTP calls.
+ * {@link ToolAuthorizationService} checks and {@link ExecutionLoopGuard} budgets, persisting full
+ * tenant-scoped audit trails to {@code ai_tool_executions} without holding DB transactions
+ * open across outbound CRM HTTP calls.
  */
 @Service
 public class ToolExecutionService {
@@ -45,6 +48,7 @@ public class ToolExecutionService {
     private final AiToolExecutionRepository executionRepository;
     private final RetryPolicyGuard retryPolicyGuard;
     private final ToolAuthorizationService toolAuthorizationService;
+    private final ExecutionLoopGuard executionLoopGuard;
     private final Validator validator;
     private final TransactionTemplate transactionTemplate;
     private final JsonMapper jsonMapper;
@@ -55,6 +59,7 @@ public class ToolExecutionService {
             AiToolExecutionRepository executionRepository,
             RetryPolicyGuard retryPolicyGuard,
             ToolAuthorizationService toolAuthorizationService,
+            ExecutionLoopGuard executionLoopGuard,
             Validator validator,
             TransactionTemplate transactionTemplate,
             JsonMapper jsonMapper,
@@ -64,6 +69,7 @@ public class ToolExecutionService {
         this.executionRepository = executionRepository;
         this.retryPolicyGuard = retryPolicyGuard;
         this.toolAuthorizationService = toolAuthorizationService;
+        this.executionLoopGuard = executionLoopGuard;
         this.validator = validator;
         this.transactionTemplate = transactionTemplate;
         this.jsonMapper = jsonMapper;
@@ -150,6 +156,32 @@ public class ToolExecutionService {
                     return replayedResult;
                 }
             }
+        }
+
+        try {
+            executionLoopGuard.beforeToolCall(descriptor.toolName(), sanitizedRequestJson);
+        } catch (LoopGuardException loopEx) {
+            ExecutionIds cancelledIds = registerPendingExecution(
+                    activeBinding.orElse(null),
+                    companyId,
+                    userId,
+                    descriptor,
+                    idempotencyKey,
+                    sanitizedRequestJson,
+                    AiToolExecution.VerificationStatus.NOT_REQUIRED
+            );
+            finalizeExecution(
+                    cancelledIds,
+                    companyId,
+                    descriptor.toolName(),
+                    AiToolExecution.ExecutionStatus.CANCELLED,
+                    0,
+                    0,
+                    null,
+                    loopEx.getMessage(),
+                    "FAILED"
+            );
+            throw loopEx;
         }
 
         AiToolExecution.VerificationStatus initialVerification = descriptor.riskLevel() == ToolRiskLevel.READ_ONLY

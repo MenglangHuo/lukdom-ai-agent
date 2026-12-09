@@ -86,9 +86,9 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `REVIEW` | `COMPLETED`
   - [x] RSA JWT `token_version` revocation (`TokenRevocationService`), RFC 7807 `401`/`403` security handlers (`ProblemSecurityHandler`), pre-execution RBAC gate (`ToolAuthorizationService` wired in `ToolExecutionService`), append-only scrubbed `ai_audit_logs` (`AuditLogService` + admin-only `GET /api/v1/audit-logs`), negative RBAC/IDOR tests, and `66/66` passing tests.
 
 ### P07-00: Project 07 — Looping
-- **Status**: `TODO`
+- **Status**: `COMPLETED`
 - **Acceptance Criteria**:
-  - [ ] Iteration/tool/token/retry/time budgets, duplicate-call detection, safe termination explanations.
+  - [x] `ExecutionLoopGuard` + `RunBudgetTracker` (`maxToolIterations`, `maxToolCallsPerRun`, canonical sorted-JSON SHA-256 `maxDuplicateCalls`, `maxTokenBudgetPerRun`, wall-clock `maxRunDurationSeconds`), `AgentCheckpointAdvisor` & `ToolExecutionService` integration (`CANCELLED` executions + `LOOP_GUARD_TRIGGERED` audit + `FAILED` explainable termination), `UsageTrackingService` (`ai_usage_records` + `GET /api/v1/usage`), and `73/73` passing tests.
 
 ### P08-00: Project 08 — Scope Drift
 - **Status**: `TODO`

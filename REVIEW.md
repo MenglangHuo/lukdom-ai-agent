@@ -1,6 +1,6 @@
 # REVIEW.md — Engineering Review Findings & Technical Debt Log
 
-Last Review: `2026-12-09` (Project 06 — Permission Failure — Post-Verification Review)
+Last Review: `2026-12-09` (Project 07 — Looping — Post-Verification Review)
 
 ## Active Findings & Risks
 
@@ -13,8 +13,13 @@ Last Review: `2026-12-09` (Project 06 — Permission Failure — Post-Verificati
 | `REV-005` | Low | Spring AI `PgVectorStore` Bean | `spring-ai-starter-vector-store-pgvector` auto-configures a `PgVectorStore` bean referencing default table `vector_store` (with `initialize-schema: false`, so no unmanaged DDL was executed—verified in integration test). Project 01 will either map Spring AI's store or use explicit tenant-scoped JDBC/pgvector queries against `ai_document_chunks`. | `RESOLVED` | Excluded `PgVectorStoreAutoConfiguration` in `CrmAiAgentApplication` and implemented `DocumentVectorStore` using native SQL (`JdbcClient`) over `ai_document_chunks` joined with `ai_documents` enforcing `company_id` and `status = 'ACTIVE'`. |
 | `REV-006` | Low | Java 25 Runtime Warning | Netty logs a JDK 25 restricted-method advisory (`java.lang.System::loadLibrary`) unless `--enable-native-access=ALL-UNNAMED` is passed. | `OPEN` | Add `--enable-native-access=ALL-UNNAMED` to `Dockerfile` `JAVA_OPTS` and Surefire configuration when tuning production runtime flags. |
 | `REV-007` | Info | Git Repository Boundary | `.git` resides in parent directory `/media/menglanghuo/Menglang/Bronx/crm-app`; `crm-agent/` is currently untracked alongside modified sibling `../crm-dashboard`. | `OPEN` | Confirm whether `crm-agent/` should be committed inside the parent monorepo or initialized as an independent git repository. |
-| `REV-008` | Low | Paginated JSON Stability | Spring Data logs `Serializing PageImpl instances as-is is not supported` when returning `Page<DocumentResponse>`, `Page<ToolExecutionDto>`, `Page<AgentRunResponse>`, `Page<ConversationResponse>`, and `Page<AuditLogDto>`. | `OPEN` | Adopt `PagedModel` or `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` before external dashboard clients rely on pagination JSON shape. |
+| `REV-008` | Low | Paginated JSON Stability | Spring Data logs `Serializing PageImpl instances as-is is not supported` when returning `Page<DocumentResponse>`, `Page<ToolExecutionDto>`, `Page<AgentRunResponse>`, `Page<ConversationResponse>`, `Page<AuditLogDto>`, and `Page<UsageRecordDto>`. | `OPEN` | Adopt `PagedModel` or `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` before external dashboard clients rely on pagination JSON shape. |
 | `REV-009` | Low | Write Tool Verifier Extensibility | Currently only `createDraftOrder` is registered as a mutating CRM tool (`OrderWriteVerifier`). Adding future write tools (invoice/payment mutations) without a matching `WriteToolVerifier` intentionally fails closed in `VerificationService`. | `OPEN` | Implement a paired `WriteToolVerifier` bean whenever any new non-`READ_ONLY` CRM `@Tool` is added. |
+
+## Verification Audit (Project 07 — Looping)
+
+- **Automated Tests**: `./mvnw test` passed `73/73` (`0` failures, `0` errors, `0` skipped) including `ExecutionLoopGuardTest`, `UsageTrackingServiceTest`, and Testcontainers PG17 + Redis `LoopGuardIntegrationTest`.
+- **Looping, Budget & Telemetry Coverage**: Verified canonical sorted-JSON SHA-256 duplicate tool loop termination (`DUPLICATE_TOOL_LOOP`, `CANCELLED` tool execution, `0` extra CRM HTTP calls, `LOOP_GUARD_TRIGGERED` audit event, `0` polluted conversation messages), `maxToolIterations` cap (`MAX_ITERATIONS_EXCEEDED`), `maxTokenBudgetPerRun` cap (`TOKEN_BUDGET_EXCEEDED`), clock timeout (`RUN_TIMEOUT_EXCEEDED`), and tenant-isolated `ai_usage_records` persistence + `GET /api/v1/usage` (`Company 202` sees `0` Company `101` rows).
 
 ## Verification Audit (Project 06 — Permission Failure)
 

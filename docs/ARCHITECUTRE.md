@@ -1,6 +1,6 @@
-# System Architecture — Implemented Snapshot (Through Project 06)
+# System Architecture — Implemented Snapshot (Through Project 07)
 
-> Authoritative detailed architecture lives in [`../ARCHITECTURE.md`](../ARCHITECTURE.md). This document summarizes the **currently running modular-monolith architecture** across Phases 0–6 (`66/66` verified tests).
+> Authoritative detailed architecture lives in [`../ARCHITECTURE.md`](../ARCHITECTURE.md). This document summarizes the **currently running modular-monolith architecture** across Phases 0–7 (`73/73` verified tests).
 
 ---
 
@@ -15,7 +15,8 @@
 | **Project 04** | Memory Failure (History & Preferences) | `COMPLETED` | Flyway `V3`, `conversation` (`AiConversation`, `AiMessage`, `ConversationService`, rolling summaries, `/api/v1/conversations`), `memory` (`AiMemory`, `MemoryPolicyValidator` anti-staleness, `MemoryService` TTL + `<untrusted_memory>`, `/api/v1/memories`) |
 | **Project 05** | Verification Failure (Read-After-Write) | `COMPLETED` | `agent.verification` (`VerificationService`, `WriteToolVerifier`, `OrderWriteVerifier`, `StructuredOutputValidator`, `VerificationOutcome`) integrated into `AgentOrchestrator.verifyAndCompleteRun` |
 | **Project 06** | Permission Failure (RBAC, Revocation & Audit) | `COMPLETED` | `audit` (`AiAuditLog`, `AuditOutcome`, `AuditLogService`, `/api/v1/audit-logs`), `TokenRevocationService` (`token_version` Redis + DB), `ProblemSecurityHandler` (`401`/`403` `ProblemDetail`), `ToolAuthorizationService` wired into `ToolExecutionService` |
-| **Projects 07–10** | Loop, Scope, Escalation, Coordination | `TODO` | Scheduled in [`../ROADMAP.md`](../ROADMAP.md) |
+| **Project 07** | Looping (Budgets, Cycle Guard & Usage) | `COMPLETED` | `reliability.guard` (`ExecutionLoopGuard`, `RunBudgetTracker`, `LoopGuardProperties`, `LoopGuardException`), `observability` (`AiUsageRecord`, `UsageTrackingService`, `/api/v1/usage`) wired into `AgentCheckpointAdvisor`, `ToolExecutionService`, `AgentOrchestrator` |
+| **Projects 08–10** | Scope, Escalation, Coordination | `TODO` | Scheduled in [`../ROADMAP.md`](../ROADMAP.md) |
 
 ---
 
@@ -55,8 +56,8 @@ com.bronx.ai
 │   ├── state       # AgentStateMachine, StepCheckpointService, AgentRunContext, AgentRunContextHolder, AgentToolExecutionHook
 │   ├── verification# VerificationService, WriteToolVerifier, OrderWriteVerifier, StructuredOutputValidator, VerificationOutcome
 │   └── orchestrator# AgentProperties, AgentCheckpointAdvisor, AgentOrchestrator, AgentRecoveryService
-├── reliability     # ResilienceProperties, CrmCircuitBreaker, RetryPolicyGuard
-└── observability   # PgVectorHealthIndicator
+├── reliability     # ResilienceProperties, CrmCircuitBreaker, RetryPolicyGuard, guard/{ExecutionLoopGuard, RunBudgetTracker, LoopGuardProperties, LoopGuardException, LoopStopReason, LoopGuardContextHolder}
+└── observability   # PgVectorHealthIndicator, AiUsageRecord, AiUsageRecordRepository, UsageTrackingService, api/{UsageController, UsageApplicationService, UsageRecordDto}
 ```
 
 ---
