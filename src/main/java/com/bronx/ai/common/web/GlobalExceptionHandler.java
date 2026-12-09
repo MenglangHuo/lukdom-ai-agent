@@ -1,12 +1,16 @@
 package com.bronx.ai.common.web;
 
 import com.bronx.ai.common.exception.DuplicateDocumentException;
+import com.bronx.ai.common.exception.IdempotencyConflictException;
+import com.bronx.ai.common.exception.InvalidStateTransitionException;
 import com.bronx.ai.common.exception.ResourceNotFoundException;
+import com.bronx.ai.provider.ModelRoutingService;
 import com.bronx.ai.rag.embedding.EmbeddingService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -38,6 +42,33 @@ public class GlobalExceptionHandler {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
         detail.setTitle("Duplicate Document");
         detail.setType(URI.create("urn:bronx:ai:error:duplicate-document"));
+        return detail;
+    }
+
+    @ExceptionHandler(InvalidStateTransitionException.class)
+    public ProblemDetail handleInvalidStateTransition(InvalidStateTransitionException ex) {
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        detail.setTitle("Invalid Agent State Transition");
+        detail.setType(URI.create("urn:bronx:ai:error:invalid-state-transition"));
+        return detail;
+    }
+
+    @ExceptionHandler(IdempotencyConflictException.class)
+    public ProblemDetail handleIdempotencyConflict(IdempotencyConflictException ex) {
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        detail.setTitle("Idempotency Conflict");
+        detail.setType(URI.create("urn:bronx:ai:error:idempotency-conflict"));
+        return detail;
+    }
+
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ProblemDetail handleOptimisticLockConflict(ObjectOptimisticLockingFailureException ex) {
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT,
+                "Concurrent modification detected on agent run; please fetch latest state and retry"
+        );
+        detail.setTitle("Concurrent State Conflict");
+        detail.setType(URI.create("urn:bronx:ai:error:concurrent-conflict"));
         return detail;
     }
 
@@ -92,6 +123,18 @@ public class GlobalExceptionHandler {
         );
         detail.setTitle("Embedding Service Unavailable");
         detail.setType(URI.create("urn:bronx:ai:error:embedding-unavailable"));
+        return detail;
+    }
+
+    @ExceptionHandler(ModelRoutingService.ModelUnavailableException.class)
+    public ProblemDetail handleModelUnavailable(ModelRoutingService.ModelUnavailableException ex) {
+        log.atWarn().setCause(ex).log("Chat model provider unavailable translated to 503");
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "LLM chat provider is temporarily unavailable"
+        );
+        detail.setTitle("LLM Provider Unavailable");
+        detail.setType(URI.create("urn:bronx:ai:error:llm-unavailable"));
         return detail;
     }
 

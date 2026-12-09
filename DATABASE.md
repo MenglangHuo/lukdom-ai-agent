@@ -72,6 +72,9 @@ erDiagram
         integer iteration_count
         integer tool_call_count
         text error_message
+        jsonb request_payload
+        jsonb response_payload
+        bigint version
         timestamptz started_at
         timestamptz completed_at
         timestamptz created_at
@@ -256,13 +259,13 @@ All 13 tables are created in Flyway migration `V1__baseline_ai_platform_schema.s
 
 Every tenant-scoped table has composite leading `company_id` indexes aligned with actual access patterns:
 - `ai_conversations (company_id, user_id, updated_at DESC)`
-- `ai_messages (company_id, conversation_id, created_at ASC)`
-- `ai_agent_runs (company_id, state, created_at DESC)` + partial unique `(company_id, idempotency_key)`
+- `ai_messages (company_id, conversation_id, created_at ASC)` and `(company_id, conversation_id, created_at DESC)` (`V3` working-memory window)
+- `ai_agent_runs (company_id, state, created_at DESC)` + partial unique `(company_id, idempotency_key)` + partial `(state, updated_at ASC)` for stale crash recovery (`V2`)
 - `ai_agent_steps (company_id, run_id, step_number ASC)`
 - `ai_tool_executions (company_id, run_id, created_at ASC)` and `(company_id, tool_name, created_at DESC)`
 - `ai_documents (company_id, status, updated_at DESC)`
 - `ai_document_chunks (company_id, document_id, chunk_index ASC)` + HNSW vector index
-- `ai_memories (company_id, scope, user_id, active)` + partial index on `expires_at`
+- `ai_memories (company_id, scope, user_id, active)` + partial index on `expires_at` + active-key unique indexes `uq_ai_memories_active_user_key` & `uq_ai_memories_active_company_key` (`V3`)
 - `ai_approvals (company_id, status, expires_at)`
 - `ai_audit_logs (company_id, created_at DESC)` and `(company_id, event_type, created_at DESC)`
 - `ai_usage_records (company_id, created_at DESC)`
@@ -275,3 +278,5 @@ Every tenant-scoped table has composite leading `company_id` indexes aligned wit
 | Version | File | Summary |
 |---|---|---|
 | `V1` | `V1__baseline_ai_platform_schema.sql` | Enables `pgvector` (`vector` extension) and creates all 13 `ai_*` tables, constraints, and indexes. |
+| `V2` | `V2__agent_run_recovery_columns.sql` | Adds `request_payload` JSONB, `response_payload` JSONB, `version` (`@Version`), and `idx_ai_agent_runs_stale_recovery` on `ai_agent_runs`. |
+| `V3` | `V3__memory_upsert_constraints.sql` | Adds active-key partial unique upsert indexes (`uq_ai_memories_active_user_key`, `uq_ai_memories_active_company_key`) and `idx_ai_messages_company_conv_recent`. |

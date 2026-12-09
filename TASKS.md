@@ -66,14 +66,14 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `REVIEW` | `COMPLETED`
   - [x] Authorized CRM API client (`BronxCrmClient` with `CallerTokenHolder` + `Idempotency-Key`), typed tool registry (`ToolRegistry`, `CustomerTools`, `ProductTools`, `InventoryTools`, `OrderTools`, `InvoiceTools`, `PaymentTools`), resilience (`CrmCircuitBreaker`, `RetryPolicyGuard`, timeouts), execution logging (`AiToolExecution`, `ToolExecutionService`), and `32/32` passing tests.
 
 ### P03-00: Project 03 — State Failure
-- **Status**: `TODO`
+- **Status**: `COMPLETED`
 - **Acceptance Criteria**:
-  - [ ] Persistent state machine, execution checkpoints, idempotency keys, crash recovery.
+  - [x] Persistent state machine (`AgentStateMachine`, `AiAgentRun` with `@Version`), monotonic execution checkpoints (`StepCheckpointService`, `AiAgentStep`), tenant-scoped idempotency keys + conflict checks, `ModelRoutingService` + Spring AI `ChatClient` + `AgentCheckpointAdvisor`, `AgentToolExecutionHook` with deterministic replay, crash recovery (`AgentRecoveryService`), `/api/v1/agent/runs` API, and `40/40` passing tests.
 
 ### P04-00: Project 04 — Memory Failure
-- **Status**: `TODO`
+- **Status**: `COMPLETED`
 - **Acceptance Criteria**:
-  - [ ] Short-term, user-preference, and company-level memory with TTL, updates, and strict tenant isolation.
+  - [x] Short-term working history + rolling `CONVERSATION_SUMMARY` (`ConversationService`, `/api/v1/conversations`), user-preference & admin-only company memory with upsert replacement, TTL expiration, anti-staleness validator (`MemoryPolicyValidator`), `<untrusted_memory>` framing (`ContextBuilder`), strict `(company_id, user_id)` isolation (`/api/v1/memories`), and `46/46` passing tests.
 
 ### P05-00: Project 05 — Verification Failure
 - **Status**: `TODO`

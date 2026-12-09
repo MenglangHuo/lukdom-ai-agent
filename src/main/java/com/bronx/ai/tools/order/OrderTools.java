@@ -108,6 +108,9 @@ public class OrderTools implements CrmToolModule {
             @ToolParam(description = "Validated draft order request") CreateOrderInput input,
             @ToolParam(description = "Unique idempotency key preventing duplicate orders on retry") String idempotencyKey
     ) {
+        if (input == null) {
+            return new ToolResult.Error<>("VALIDATION_ERROR", "Order input payload must not be null", null);
+        }
         return executionService.execute(
                 CREATE_DESC, input, idempotencyKey,
                 () -> crmClient.post("/v1/orders", input, idempotencyKey)

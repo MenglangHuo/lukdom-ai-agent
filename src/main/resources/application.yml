@@ -126,6 +126,15 @@ bronx:
       max-backoff-ms: ${CRM_RETRY_MAX_BACKOFF_MS:1500}
       circuit-failure-threshold: ${CRM_CIRCUIT_FAILURE_THRESHOLD:5}
       circuit-open-duration-seconds: ${CRM_CIRCUIT_OPEN_DURATION_SECONDS:30}
+    agent:
+      max-tool-iterations: ${AGENT_MAX_TOOL_ITERATIONS:6}
+      recovery-stale-seconds: ${AGENT_RECOVERY_STALE_SECONDS:120}
+      include-rag-by-default: ${AGENT_INCLUDE_RAG_BY_DEFAULT:true}
+    memory:
+      max-history-messages: ${MEMORY_MAX_HISTORY_MESSAGES:10}
+      summary-trigger-messages: ${MEMORY_SUMMARY_TRIGGER_MESSAGES:16}
+      default-preference-ttl-days: ${MEMORY_DEFAULT_PREFERENCE_TTL_DAYS:90}
+      max-active-memories-per-prompt: ${MEMORY_MAX_ACTIVE_PER_PROMPT:12}
 
 logging:
   level:

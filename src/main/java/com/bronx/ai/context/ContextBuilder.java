@@ -20,13 +20,15 @@ import java.util.UUID;
 @Component
 public class ContextBuilder {
 
-    private static final String SYSTEM_TEMPLATE_PATH = "prompts/rag-system.st";
+    private static final String RAG_SYSTEM_TEMPLATE_PATH = "prompts/rag-system.st";
+    private static final String AGENT_SYSTEM_TEMPLATE_PATH = "prompts/agent-system.st";
     private static final String USER_TEMPLATE_PATH = "prompts/rag-user.st";
 
     private final ContextValidator validator;
     private final ContextCompressor compressor;
     private final TokenEstimator tokenEstimator;
-    private final String systemTemplate;
+    private final String ragSystemTemplate;
+    private final String agentSystemTemplate;
     private final String userTemplate;
 
     public ContextBuilder(
@@ -37,7 +39,8 @@ public class ContextBuilder {
         this.validator = validator;
         this.compressor = compressor;
         this.tokenEstimator = tokenEstimator;
-        this.systemTemplate = loadTemplate(SYSTEM_TEMPLATE_PATH);
+        this.ragSystemTemplate = loadTemplate(RAG_SYSTEM_TEMPLATE_PATH);
+        this.agentSystemTemplate = loadTemplate(AGENT_SYSTEM_TEMPLATE_PATH);
         this.userTemplate = loadTemplate(USER_TEMPLATE_PATH);
     }
 
@@ -65,6 +68,29 @@ public class ContextBuilder {
             List<RetrievedChunk> retrievedChunks,
             List<String> memoryNotes,
             ContextPolicy policy
+    ) {
+        return buildContextWithSystemTemplate(
+                companyId, userQuery, retrievedChunks, memoryNotes, policy, ragSystemTemplate);
+    }
+
+    public BuiltContext buildAgentContext(
+            long companyId,
+            String userQuery,
+            List<RetrievedChunk> retrievedChunks,
+            List<String> memoryNotes,
+            ContextPolicy policy
+    ) {
+        return buildContextWithSystemTemplate(
+                companyId, userQuery, retrievedChunks, memoryNotes, policy, agentSystemTemplate);
+    }
+
+    private BuiltContext buildContextWithSystemTemplate(
+            long companyId,
+            String userQuery,
+            List<RetrievedChunk> retrievedChunks,
+            List<String> memoryNotes,
+            ContextPolicy policy,
+            String systemTemplateText
     ) {
         if (companyId <= 0) {
             throw new IllegalArgumentException("companyId must be positive");
@@ -142,7 +168,7 @@ public class ContextBuilder {
         String memorySection = buildMemorySection(memoryNotes, policy.maxMemoryTokens(), injectionWarnings);
 
         // 5. Render templates & enforce total context window budget
-        String systemPrompt = compressor.truncateToTokenBudget(systemTemplate, policy.maxSystemTokens());
+        String systemPrompt = compressor.truncateToTokenBudget(systemTemplateText, policy.maxSystemTokens());
         String userPrompt = userTemplate
                 .replace("{{companyId}}", Long.toString(companyId))
                 .replace("{{contextBlocks}}", contextBlocks.toString())

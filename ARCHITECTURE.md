@@ -121,16 +121,16 @@ flowchart LR
     rag --> provider
     tools --> security
     tools --> reliability
-    tools --> audit
-    provider --> config
-    security --> config
-    observability --> config
+    tools --> common
+    provider --> common
+    security --> common
+    observability --> common
 ```
 
 Dependency rules:
 - Controllers depend only on application services, never on JPA repositories directly.
-- `tools` must never depend on `agent.orchestrator` (prevents cyclic orchestration).
-- `security`, `config`, `audit`, and `observability` are foundational and must not depend on domain tool packages.
+- `tools` must never depend on `agent.orchestrator` (prevents cyclic orchestration; `AgentToolExecutionHook` implements `tools.audit.ToolExecutionHook`).
+- `common`, `security`, and `observability` are foundational and must not depend on domain tool packages.
 - `rag` and `memory` must enforce `TenantContext` on every read/write and never accept unverified tenant IDs from LLM inputs.
 
 ---

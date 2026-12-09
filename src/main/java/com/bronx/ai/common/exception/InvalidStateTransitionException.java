@@ -1,0 +1,8 @@
+package com.bronx.ai.common.exception;
+
+public final class InvalidStateTransitionException extends RuntimeException {
+
+    public InvalidStateTransitionException(String message) {
+        super(message);
+    }
+}

@@ -1,6 +1,6 @@
 # REVIEW.md — Engineering Review Findings & Technical Debt Log
 
-Last Review: `2026-11-30` (Phase 0 — Project Foundation — Post-Verification Review)
+Last Review: `2026-12-09` (Project 04 — Memory Failure — Post-Verification Review)
 
 ## Active Findings & Risks
 
@@ -13,7 +13,17 @@ Last Review: `2026-11-30` (Phase 0 — Project Foundation — Post-Verification 
 | `REV-005` | Low | Spring AI `PgVectorStore` Bean | `spring-ai-starter-vector-store-pgvector` auto-configures a `PgVectorStore` bean referencing default table `vector_store` (with `initialize-schema: false`, so no unmanaged DDL was executed—verified in integration test). Project 01 will either map Spring AI's store or use explicit tenant-scoped JDBC/pgvector queries against `ai_document_chunks`. | `RESOLVED` | Excluded `PgVectorStoreAutoConfiguration` in `CrmAiAgentApplication` and implemented `DocumentVectorStore` using native SQL (`JdbcClient`) over `ai_document_chunks` joined with `ai_documents` enforcing `company_id` and `status = 'ACTIVE'`. |
 | `REV-006` | Low | Java 25 Runtime Warning | Netty logs a JDK 25 restricted-method advisory (`java.lang.System::loadLibrary`) unless `--enable-native-access=ALL-UNNAMED` is passed. | `OPEN` | Add `--enable-native-access=ALL-UNNAMED` to `Dockerfile` `JAVA_OPTS` and Surefire configuration when tuning production runtime flags. |
 | `REV-007` | Info | Git Repository Boundary | `.git` resides in parent directory `/media/menglanghuo/Menglang/Bronx/crm-app`; `crm-agent/` is currently untracked alongside modified sibling `../crm-dashboard`. | `OPEN` | Confirm whether `crm-agent/` should be committed inside the parent monorepo or initialized as an independent git repository. |
-| `REV-008` | Low | Paginated JSON Stability | Spring Data logs `Serializing PageImpl instances as-is is not supported` when returning `Page<DocumentResponse>` and `Page<ToolExecutionDto>`. | `OPEN` | Adopt `PagedModel` or `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` before external dashboard clients rely on pagination JSON shape. |
+| `REV-008` | Low | Paginated JSON Stability | Spring Data logs `Serializing PageImpl instances as-is is not supported` when returning `Page<DocumentResponse>`, `Page<ToolExecutionDto>`, `Page<AgentRunResponse>`, and `Page<ConversationResponse>`. | `OPEN` | Adopt `PagedModel` or `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` before external dashboard clients rely on pagination JSON shape. |
+
+## Verification Audit (Project 04 — Memory Failure)
+
+- **Automated Tests**: `./mvnw test` passed `46/46` (`0` failures, `0` errors, `0` skipped) including `MemoryPolicyValidatorTest` and Testcontainers `MemoryAndConversationIntegrationTest`.
+- **Memory, History & Security Coverage**: Verified Flyway `V3` migration + Hibernate `ddl-auto: validate`, bounded working-memory window + rolling `CONVERSATION_SUMMARY` compression, zero duplicate messages on idempotent run replay, preference upsert overwrite without duplicate rows, `expires_at` TTL filtering, anti-staleness rejection (`400 Bad Request` on live prices/stock/RBAC keys), `<untrusted_memory>` prompt-injection warning capture, admin-only `COMPANY` memory enforcement (`403`), archived conversation rejection (`409`), and strict cross-tenant + cross-user `404` isolation.
+
+## Verification Audit (Project 03 — State Failure)
+
+- **Automated Tests**: `./mvnw test` passed `40/40` (`0` failures, `0` errors, `0` skipped) including `AgentStateMachineTest`, `AgentRunContextTest`, and Testcontainers + embedded HTTP `AgentOrchestratorIntegrationTest`.
+- **State Machine, Spring AI & Recovery Coverage**: Verified Flyway `V2` migration + Hibernate `ddl-auto: validate`, `ChatClient` + `ToolCallingChatOptions` + RAG + `getCustomerById` end-to-end execution, `AgentCheckpointAdvisor` iteration/usage telemetry, `ai_tool_executions.run_id` and `step_id` linkage via `ToolExecutionHook`, `(company_id, idempotency_key)` replay + `409 Conflict` payload-mismatch guard, mid-run crash recovery without re-invoking committed `createDraftOrder`, cross-tenant `404` isolation, and terminal `409` resume guard.
 
 ## Verification Audit (Project 02 — Tool Failure)
 

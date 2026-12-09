@@ -61,33 +61,46 @@ Verified against local runtime, official Spring documentation, and Maven Central
   - **CRM Client & Token Propagation**: `CallerTokenHolder` (cleared in `BronxJwtAuthFilter` `finally`), `tools.client.CrmClientProperties`, `BronxCrmClient` (isolated `RestClient` + `JdkClientHttpRequestFactory` timeouts, unwraps CRM `ApiResponse<T>`, propagates `Authorization` & `Idempotency-Key`).
   - **Resilience & Tool Execution Audit**: `ResilienceProperties`, `CrmCircuitBreaker` (per-domain `CLOSED`/`OPEN`/`HALF_OPEN`), `RetryPolicyGuard` (retries only transient `READ_ONLY` or keyed writes), `AiAgentRunStub`, `AiToolExecution` (`ai_tool_executions`), `ToolExecutionService` (validation, split short TXs, typed `ToolResult<T>`).
   - **CRM Domain Tools & API**: `ToolRiskLevel`, `ToolResult`, `ToolDescriptor`, `CrmToolModule`, `ToolRegistry` (`MethodToolCallbackProvider`), `CustomerTools`, `ProductTools`, `InventoryTools`, `OrderTools`, `InvoiceTools`, `PaymentTools`, `tools.api.ToolApplicationService`, thin `tools.api.ToolController` (`/api/v1/tools`), `32/32` total tests passing.
+- **Project 03 — State Failure (`COMPLETED` & Verified)**:
+  - **Flyway V2 & Schema**: Added `request_payload`, `response_payload`, `@Version` optimistic locking, and `idx_ai_agent_runs_stale_recovery` on `ai_agent_runs`; mapped `step_id` on `AiToolExecution`.
+  - **Provider & Context Integration**: Added `AiModelConfig` + `AiModelConfigRepository` + `ModelRoutingService` (`ChatClient` + `ToolCallingChatOptions` resolving tenant/platform `ai_model_configs` or `BronxAiProviderProperties`), extended `ContextBuilder` with `prompts/agent-system.st` (`buildAgentContext`).
+  - **Agent State Machine & Checkpointing**: `agent.domain` (`AgentRunState`, `AiAgentRun`, `AiAgentStep`, repositories), `agent.state` (`AgentStateMachine`, `StepCheckpointService`, `AgentRunContext`, `AgentRunContextHolder`, `AgentToolExecutionHook` implementing `tools.audit.ToolExecutionHook` SPI with structural `JsonNode` replay matching).
+  - **Orchestrator, Recovery & API**: `AgentProperties`, `AgentCheckpointAdvisor` (Spring AI `CallAdvisor`), `AgentOrchestrator`, `AgentRecoveryService`, `agent.api` (`AgentController`, `AgentApplicationService`, DTOs for `/api/v1/agent/runs` and `/resume`), `40/40` total tests passing.
+- **Project 04 — Memory Failure (`COMPLETED` & Verified)**:
+  - **Flyway V3 & Schema**: Added active-key partial unique indexes (`uq_ai_memories_active_user_key`, `uq_ai_memories_active_company_key`) and `idx_ai_messages_company_conv_recent` (`created_at DESC`).
+  - **Conversation Store (`com.bronx.ai.conversation`)**: `AiConversation`, `AiMessage`, `ConversationStatus`, `MessageRole`, `ConversationService` (bounded sliding working-memory window for Spring AI `ChatClient`, rolling `CONVERSATION_SUMMARY` compression, strict `(company_id, user_id)` ownership, archived conversation guard), `/api/v1/conversations`.
+  - **Long-Term Memory (`com.bronx.ai.memory`)**: `AiMemory`, `MemoryScope` (`USER_PREFERENCE`, `COMPANY`, `CONVERSATION_SUMMARY`), `MemoryProperties`, `MemoryPolicyValidator` (anti-staleness blocker for live CRM financials/stock/RBAC overrides), `MemoryService` (upsert replacement, TTL filtering, `<untrusted_memory>` framing via `ContextBuilder`, admin-only `COMPANY` mutations), `/api/v1/memories`, `46/46` total tests passing.
 
 ## 6. Current Implementation Progress
 
-- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), plus pre-Phase-3 domain/feature package refactor (eliminated global `api` and `config` buckets; co-located repositories with `rag.domain`; verified `32/32` tests).
-- **Next Recommended Milestone**: Project 03 — State Failure (`ai_agent_runs` state machine `NEW -> PLANNING -> WAITING_APPROVAL -> EXECUTING -> VERIFYING -> COMPLETED / FAILED`, `ai_agent_steps` checkpointing, idempotency keys, crash recovery).
+- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), Project 03 (State Failure), and Project 04 (Memory Failure).
+- **Next Recommended Milestone**: Project 05 — Verification Failure (`VerificationService`, read-after-write CRM checks, business invariant validation, structured output validation).
 
 ## 7. Known Bugs and Limitations
 
 - `BronxJwtAuthFilter` validates RSA signature, `exp`, `nbf`, `iss`, `tokenUse`, `companyId`, and `sub`, but `token_version` (`stamp`) revocation checking and `ToolAuthorizationService` + `ai_audit_logs` are scheduled for Project 06.
-- `AiAgentRunStub` anchors standalone tool calls to `ai_agent_runs` until Project 03 replaces it with the persistent state machine.
-- `Page<...>` serialization in `DocumentController` and `ToolController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
+- `AiAgentRunStub` remains only as a fallback anchor when `@Tool` methods are executed standalone outside an active `AgentOrchestrator` run.
+- Write tool runs set `verificationStatus = PENDING` cleanly pending Project 05 (`VerificationService` read-after-write verification).
+- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, and `ConversationController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
 
 ## 8. Pending Tasks
 
-- User review of Project 02 and approval to proceed to **Project 03 — State Failure** (`P03-00`).
+- User review of Project 04 and approval to proceed to **Project 05 — Verification Failure** (`P05-00`).
 
 ## 9. Important Lessons Learned
 
 - **Spring Boot 4.1.3 breaking/modular shifts**:
-  - `spring-boot-starter-webmvc` replaces `spring-boot-starter-web`; `spring-boot-starter-flyway` is mandatory for Flyway auto-config; `spring-boot-starter-webmvc-test` is used for web tests; Jackson 3 uses `tools.jackson.databind.json.JsonMapper`.
+  - `spring-boot-starter-webmvc` replaces `spring-boot-starter-web`; `spring-boot-starter-flyway` is mandatory for Flyway auto-config; `spring-boot-starter-webmvc-test` is used for web tests; Jackson 3 uses `tools.jackson.databind.json.JsonMapper` (`JsonNode.asString()` replaces deprecated `asText()`).
   - `HealthIndicator` and `Health` live in `org.springframework.boot.health.contributor` (not `actuate.health`).
   - `UserDetailsServiceAutoConfiguration` lives in `org.springframework.boot.security.autoconfigure` and should be excluded in stateless API services to remove the auto-generated dev password.
   - Testcontainers `2.0.5` is managed by Boot `4.1.3` under new artifact IDs `testcontainers-junit-jupiter` and `testcontainers-postgresql` (using non-generic `org.testcontainers.postgresql.PostgreSQLContainer`).
 - **Hibernate 7 `ddl-auto: validate` + PostgreSQL `jsonb` / `pgvector`**: Map `jsonb` String fields with `@JdbcTypeCode(SqlTypes.JSON)` and keep `vector(768)` columns in a dedicated `JdbcClient` store (`DocumentVectorStore`) rather than forcing custom Hibernate vector types on regular JPA entities.
+- **PostgreSQL `JSONB` Replay Equality**: PostgreSQL `JSONB` normalizes whitespace and reorders object keys, so deterministic tool-call replay matching must compare parsed `JsonNode` trees structurally rather than raw JSON strings.
 - **Bronx CRM Contract Alignment**: CRM `OrderController`/`PaymentController` use `Idempotency-Key` (not `X-Idempotency-Key`) and `ApiResponse<T>` envelopes; CRM JWTs (`../crm`) use `RS512`, `companyId`, `authorities`, `tokenUse: "access"`, and `<userId>:<userType>` subjects.
 - **Spring DI Multi-Constructor Rule**: When a Spring bean has a second test-only constructor (like `CrmCircuitBreaker`), annotate the primary constructor with `@Autowired` so Spring doesn't look for a default `<init>()`.
-- **Spring AI 2.0.3 Ollama Cloud**: `OllamaApi` uses `OllamaApi.builder()` and has no built-in API key property; isolating `Authorization: Bearer <key>` on a dedicated `OllamaApi` bean supports both Ollama Cloud and local Ollama without leaking keys onto shared HTTP clients.
+- **Spring AI 2.0.3 Tool Calling & Ollama Cloud**:
+  - `OllamaApi` uses `OllamaApi.builder()` and has no built-in API key property; isolating `Authorization: Bearer <key>` on a dedicated `OllamaApi` bean supports both Ollama Cloud and local Ollama without leaking keys onto shared HTTP clients.
+  - Use `ToolCallingChatOptions.builder()` (rather than plain `ChatOptions.builder()`) when building routed `ChatClient`s with tools; `ChatClientRequestSpec.toolCallbacks(...)` is deprecated in favor of `ToolCallingChatOptions.Builder.toolCallbacks(...)`. In tests mocking `ChatModel`, stub `chatModel.getOptions()` because `DefaultChatClientUtils` calls `.mutate()` on it.
 
 ## 10. Last Updated Date
 

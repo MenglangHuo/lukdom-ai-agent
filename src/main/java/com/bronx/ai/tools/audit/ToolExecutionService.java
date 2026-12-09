@@ -14,14 +14,17 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -43,6 +46,7 @@ public class ToolExecutionService {
     private final Validator validator;
     private final TransactionTemplate transactionTemplate;
     private final JsonMapper jsonMapper;
+    private final ToolExecutionHook toolExecutionHook;
 
     public ToolExecutionService(
             AiAgentRunStubRepository runStubRepository,
@@ -50,7 +54,8 @@ public class ToolExecutionService {
             RetryPolicyGuard retryPolicyGuard,
             Validator validator,
             TransactionTemplate transactionTemplate,
-            JsonMapper jsonMapper
+            JsonMapper jsonMapper,
+            ObjectProvider<ToolExecutionHook> toolExecutionHookProvider
     ) {
         this.runStubRepository = runStubRepository;
         this.executionRepository = executionRepository;
@@ -58,6 +63,7 @@ public class ToolExecutionService {
         this.validator = validator;
         this.transactionTemplate = transactionTemplate;
         this.jsonMapper = jsonMapper;
+        this.toolExecutionHook = toolExecutionHookProvider.getIfAvailable();
     }
 
     public <R, T> ToolResult<T> execute(
@@ -89,30 +95,41 @@ public class ToolExecutionService {
         }
 
         String sanitizedRequestJson = toSafeJson(requestArgs);
+        Optional<ToolExecutionHook.ToolRunBinding> activeBinding = resolveActiveBinding(companyId);
+
+        if (activeBinding.isPresent() && toolExecutionHook != null) {
+            ToolExecutionHook.ToolRunBinding binding = activeBinding.get();
+            Optional<ToolExecutionHook.ReplayedToolSuccess> replayed = toolExecutionHook.findReplayedSuccess(
+                    binding.runId(), companyId, descriptor.toolName(), sanitizedRequestJson);
+            if (replayed.isPresent()) {
+                ToolResult<T> replayedResult = restoreReplayedSuccess(replayed.get());
+                if (replayedResult != null) {
+                    log.atInfo()
+                            .addKeyValue("companyId", companyId)
+                            .addKeyValue("runId", binding.runId())
+                            .addKeyValue("toolName", descriptor.toolName())
+                            .addKeyValue("replayedExecutionId", replayed.get().executionId())
+                            .log("Replayed previously committed CRM tool output without re-invoking CRM");
+                    return replayedResult;
+                }
+            }
+        }
+
         AiToolExecution.VerificationStatus initialVerification = descriptor.riskLevel() == ToolRiskLevel.READ_ONLY
                 ? AiToolExecution.VerificationStatus.NOT_REQUIRED
                 : AiToolExecution.VerificationStatus.PENDING;
 
-        // Short TX 1: register run anchor + PENDING execution
-        ExecutionIds ids = transactionTemplate.execute(status -> {
-            AiAgentRunStub runStub = runStubRepository.save(
-                    new AiAgentRunStub(companyId, userId, "EXECUTING", descriptor.toolName()));
-            AiToolExecution exec = executionRepository.save(new AiToolExecution(
-                    companyId,
-                    runStub.getId(),
-                    descriptor.toolName(),
-                    descriptor.riskLevel(),
-                    AiToolExecution.ExecutionStatus.PENDING,
-                    idempotencyKey,
-                    sanitizedRequestJson,
-                    initialVerification
-            ));
-            return new ExecutionIds(runStub.getId(), exec.getId());
-        });
+        // Short TX 1: bind/start run step + persist PENDING execution
+        ExecutionIds ids = registerPendingExecution(
+                activeBinding.orElse(null),
+                companyId,
+                userId,
+                descriptor,
+                idempotencyKey,
+                sanitizedRequestJson,
+                initialVerification
+        );
 
-        if (ids == null) {
-            throw new IllegalStateException("Failed to create tool execution record");
-        }
         String execIdStr = ids.executionId().toString();
         long startNanos = System.nanoTime();
 
@@ -125,14 +142,14 @@ public class ToolExecutionService {
             );
             int latencyMs = elapsedMs(startNanos);
             finalizeExecution(
-                    ids, companyId, AiToolExecution.ExecutionStatus.SUCCESS,
+                    ids, companyId, descriptor.toolName(), AiToolExecution.ExecutionStatus.SUCCESS,
                     outcome.retryCount(), latencyMs, toSafeJson(outcome.value()), null, "COMPLETED");
             return new ToolResult.Success<>(outcome.value(), execIdStr);
 
         } catch (CrmUnauthorizedException ex) {
             int latencyMs = elapsedMs(startNanos);
             finalizeExecution(
-                    ids, companyId, AiToolExecution.ExecutionStatus.DENIED,
+                    ids, companyId, descriptor.toolName(), AiToolExecution.ExecutionStatus.DENIED,
                     0, latencyMs, null, ex.getMessage(), "FAILED");
             log.atWarn()
                     .addKeyValue("companyId", companyId)
@@ -144,7 +161,7 @@ public class ToolExecutionService {
         } catch (CircuitOpenException ex) {
             int latencyMs = elapsedMs(startNanos);
             finalizeExecution(
-                    ids, companyId, AiToolExecution.ExecutionStatus.FAILED,
+                    ids, companyId, descriptor.toolName(), AiToolExecution.ExecutionStatus.FAILED,
                     0, latencyMs, null, ex.getMessage(), "FAILED");
             return new ToolResult.RetryableError<>("CIRCUIT_OPEN", ex.getMessage(), true, execIdStr);
 
@@ -154,7 +171,8 @@ public class ToolExecutionService {
                     ? AiToolExecution.ExecutionStatus.TIMEOUT
                     : AiToolExecution.ExecutionStatus.FAILED;
             finalizeExecution(
-                    ids, companyId, status, ex.getRetryCount(), latencyMs, null, ex.getMessage(), "FAILED");
+                    ids, companyId, descriptor.toolName(), status,
+                    ex.getRetryCount(), latencyMs, null, ex.getMessage(), "FAILED");
             return new ToolResult.RetryableError<>(
                     ex.isTimeout() ? "CRM_TIMEOUT" : "CRM_TRANSIENT_FAILURE",
                     ex.getMessage() + " (do not assume the operation succeeded)",
@@ -165,14 +183,14 @@ public class ToolExecutionService {
         } catch (CrmClientException ex) {
             int latencyMs = elapsedMs(startNanos);
             finalizeExecution(
-                    ids, companyId, AiToolExecution.ExecutionStatus.FAILED,
+                    ids, companyId, descriptor.toolName(), AiToolExecution.ExecutionStatus.FAILED,
                     0, latencyMs, null, ex.getMessage(), "FAILED");
             return new ToolResult.Error<>(ex.getCode(), ex.getMessage(), execIdStr);
 
         } catch (RuntimeException ex) {
             int latencyMs = elapsedMs(startNanos);
             finalizeExecution(
-                    ids, companyId, AiToolExecution.ExecutionStatus.FAILED,
+                    ids, companyId, descriptor.toolName(), AiToolExecution.ExecutionStatus.FAILED,
                     0, latencyMs, null, "Unexpected tool failure", "FAILED");
             log.atError()
                     .addKeyValue("companyId", companyId)
@@ -190,15 +208,77 @@ public class ToolExecutionService {
         return executionRepository.findByCompanyIdOrderByCreatedAtDesc(companyId, pageable);
     }
 
+    private Optional<ToolExecutionHook.ToolRunBinding> resolveActiveBinding(long companyId) {
+        if (toolExecutionHook == null) {
+            return Optional.empty();
+        }
+        return toolExecutionHook.currentBinding()
+                .filter(binding -> binding.companyId() == companyId);
+    }
+
+    private ExecutionIds registerPendingExecution(
+            ToolExecutionHook.ToolRunBinding activeBinding,
+            long companyId,
+            long userId,
+            ToolDescriptor descriptor,
+            String idempotencyKey,
+            String sanitizedRequestJson,
+            AiToolExecution.VerificationStatus initialVerification
+    ) {
+        if (activeBinding != null && toolExecutionHook != null) {
+            UUID stepId = toolExecutionHook.startToolStep(
+                    activeBinding.runId(), companyId, descriptor.toolName(), sanitizedRequestJson);
+            UUID executionId = transactionTemplate.execute(status -> {
+                AiToolExecution exec = new AiToolExecution(
+                        companyId,
+                        activeBinding.runId(),
+                        descriptor.toolName(),
+                        descriptor.riskLevel(),
+                        AiToolExecution.ExecutionStatus.PENDING,
+                        idempotencyKey,
+                        sanitizedRequestJson,
+                        initialVerification
+                );
+                exec.setStepId(stepId);
+                return executionRepository.save(exec).getId();
+            });
+            if (executionId == null) {
+                throw new IllegalStateException("Failed to create tool execution record");
+            }
+            return new ExecutionIds(activeBinding.runId(), stepId, executionId, false);
+        }
+
+        ExecutionIds ids = transactionTemplate.execute(status -> {
+            AiAgentRunStub runStub = runStubRepository.save(
+                    new AiAgentRunStub(companyId, userId, "EXECUTING", descriptor.toolName()));
+            AiToolExecution exec = executionRepository.save(new AiToolExecution(
+                    companyId,
+                    runStub.getId(),
+                    descriptor.toolName(),
+                    descriptor.riskLevel(),
+                    AiToolExecution.ExecutionStatus.PENDING,
+                    idempotencyKey,
+                    sanitizedRequestJson,
+                    initialVerification
+            ));
+            return new ExecutionIds(runStub.getId(), null, exec.getId(), true);
+        });
+        if (ids == null) {
+            throw new IllegalStateException("Failed to create tool execution record");
+        }
+        return ids;
+    }
+
     private void finalizeExecution(
             ExecutionIds ids,
             long companyId,
+            String toolName,
             AiToolExecution.ExecutionStatus status,
             int retryCount,
             int latencyMs,
             String responseJson,
             String errorMessage,
-            String runState
+            String standaloneRunState
     ) {
         transactionTemplate.executeWithoutResult(tx -> {
             executionRepository.findByIdAndCompanyId(ids.executionId(), companyId).ifPresent(exec -> {
@@ -209,12 +289,36 @@ public class ToolExecutionService {
                 exec.setErrorMessage(errorMessage);
                 executionRepository.save(exec);
             });
-            runStubRepository.findById(ids.runId()).ifPresent(run -> {
-                run.setState(runState);
-                run.setCompletedAt(Instant.now());
-                runStubRepository.save(run);
-            });
+            if (ids.standaloneStub()) {
+                runStubRepository.findById(ids.runId()).ifPresent(run -> {
+                    run.setState(standaloneRunState);
+                    run.setCompletedAt(Instant.now());
+                    runStubRepository.save(run);
+                });
+            }
         });
+
+        if (!ids.standaloneStub() && toolExecutionHook != null && ids.stepId() != null) {
+            toolExecutionHook.finishToolStep(
+                    ids.runId(), ids.stepId(), companyId, toolName,
+                    status, responseJson, errorMessage, latencyMs);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> ToolResult<T> restoreReplayedSuccess(ToolExecutionHook.ReplayedToolSuccess replayed) {
+        try {
+            JsonNode payload = replayed.responsePayloadJson() == null
+                    ? jsonMapper.nullNode()
+                    : jsonMapper.readTree(replayed.responsePayloadJson());
+            return (ToolResult<T>) new ToolResult.Success<>(payload, replayed.executionId().toString());
+        } catch (Exception ex) {
+            log.atWarn()
+                    .addKeyValue("executionId", replayed.executionId())
+                    .setCause(ex)
+                    .log("Unable to deserialize replayed tool payload; executing fresh call");
+            return null;
+        }
     }
 
     private String toSafeJson(Object value) {
@@ -232,5 +336,5 @@ public class ToolExecutionService {
         return (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - startNanos) / 1_000_000L);
     }
 
-    private record ExecutionIds(UUID runId, UUID executionId) {}
+    private record ExecutionIds(UUID runId, UUID stepId, UUID executionId, boolean standaloneStub) {}
 }

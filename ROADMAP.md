@@ -82,17 +82,16 @@ Agents calling external CRM APIs encounter **HTTP timeouts, 502/503 spikes, rate
 
 ---
 
-## Project 03 — State Failure (`TODO`)
+## Project 03 — State Failure (`COMPLETED`)
 
 ### 1. The Failure Mode
 Multi-step workflows (e.g., *Look up customer → Check stock → Create quotation → Notify owner*) crash mid-flight due to process restarts, network drops, or client retries. Without durable state, either **progress is lost** or **retrying re-executes step 1–3 and creates duplicate orders/invoices**.
 
-### 2. What We Will Build
-- **Persistent State Machine (`com.bronx.ai.agent.state`)**: Explicit transitions stored in `ai_agent_runs`:
-  `NEW → PLANNING → WAITING_APPROVAL → EXECUTING → VERIFYING → COMPLETED | FAILED`.
-- **Step Checkpointing**: Every reasoning turn, plan decision, tool invocation, and verification step appends an immutable `ai_agent_steps` row with monotonic `step_number` (`UNIQUE (run_id, step_number)`).
-- **Idempotency Registry**: Enforce `uq_ai_agent_runs_company_idempotency (company_id, idempotency_key)` so duplicate client submissions return the existing run state instead of starting a second execution.
-- **Crash Recovery Worker / Resume Service**: Loads the latest completed checkpoint (`ai_agent_steps` + `ai_tool_executions`) on resume and skips already-committed steps.
+### 2. What Was Built
+- **Database Migration (`V2__agent_run_recovery_columns.sql`)**: Added durable `request_payload` JSONB, `response_payload` JSONB, JPA `@Version` optimistic locking on `ai_agent_runs`, and partial `idx_ai_agent_runs_stale_recovery` index.
+- **Persistent State Machine (`com.bronx.ai.agent.domain`, `com.bronx.ai.agent.state`)**: Explicit transitions enforced in `AgentRunState` & `AgentStateMachine` (`NEW → PLANNING → WAITING_APPROVAL → EXECUTING → VERIFYING → COMPLETED | FAILED`), blocking illegal jumps or terminal mutations.
+- **Step Checkpointing & Tool Replay (`StepCheckpointService`, `AgentToolExecutionHook`, `AgentRunContext`)**: Immutable `ai_agent_steps` checkpoints (`CONTEXT_RETRIEVAL`, `PLAN`, `TOOL_CALL`, `LLM_SYNTHESIS`, `VERIFICATION_CHECK`) and decoupled `ToolExecutionHook` attaching `ai_tool_executions.run_id` / `step_id` plus structural `JsonNode` deterministic replay on recovery.
+- **Spring AI Orchestration & Routing (`ModelRoutingService`, `AgentOrchestrator`, `AgentCheckpointAdvisor`, `AgentRecoveryService`)**: Provider-agnostic `ChatClient` + `ToolCallingChatOptions` backed by `ai_model_configs` & `BronxAiProviderProperties`, short non-blocking transactions around LLM/CRM calls, idempotent replay (`409` on payload mismatch), and `/api/v1/agent/runs` + `/resume` REST endpoints (`40/40` tests passing).
 
 ### 3. AI Engineering Concepts & System Design Logic
 - **Finite State Machine (FSM) Invariants**: Legal transitions are enforced in code (and DB check constraints). An agent run **cannot** jump directly from `EXECUTING` to `COMPLETED` if write verification is required — it must pass through `VERIFYING`.
@@ -101,18 +100,15 @@ Multi-step workflows (e.g., *Look up customer → Check stock → Create quotati
 
 ---
 
-## Project 04 — Memory Failure (`TODO`)
+## Project 04 — Memory Failure (`COMPLETED`)
 
 ### 1. The Failure Mode
 Agents forget what the user said two turns ago (**short-term loss**), forget recurring preferences (*"always quote in USD"*), or worse—let **stale cached memories override live CRM prices/stock**, or **leak Company A's preferences into Company B**.
 
-### 2. What We Will Build
-- **Conversation Store (`com.bronx.ai.conversation`)**: Persistent multi-turn history in `ai_conversations` and `ai_messages` (with `citations` JSONB and token counts) scoped strictly by `(company_id, user_id)`.
-- **Long-Term Memory Manager (`com.bronx.ai.memory`)**: Manages `ai_memories` across three strict scopes:
-  - `USER_PREFERENCE` (requires `user_id IS NOT NULL`, e.g., preferred report format, language, default warehouse label)
-  - `COMPANY` (tenant-wide non-authoritative notes, e.g., internal SLA summary)
-  - `CONVERSATION_SUMMARY` (rolling compressed summary of older turns)
-- **Memory Lifecycle**: Upsert/conflict resolution by `(company_id, scope, user_id, memory_key)`, TTL expiration filtering (`expires_at IS NULL OR expires_at > now()`), and confidence scoring.
+### 2. What Was Built
+- **Database Migration (`V3__memory_upsert_constraints.sql`)**: Added partial unique upsert indexes (`uq_ai_memories_active_user_key`, `uq_ai_memories_active_company_key`) and descending message window index `idx_ai_messages_company_conv_recent`.
+- **Conversation Store (`com.bronx.ai.conversation`)**: Persistent multi-turn threads and messages (`ai_conversations`, `ai_messages` with `citations` JSONB and `token_count`) scoped strictly by `(company_id, user_id)`, bounded recent working-memory window for Spring AI `ChatClient`, rolling `CONVERSATION_SUMMARY` compression, archived thread guard, and `/api/v1/conversations` REST endpoints.
+- **Long-Term Memory Manager (`com.bronx.ai.memory`)**: Manages `ai_memories` (`USER_PREFERENCE`, `COMPANY`, `CONVERSATION_SUMMARY`) with upsert replacement, automatic TTL expiration filtering (`expires_at IS NULL OR expires_at > now()`), `MemoryPolicyValidator` blocking authoritative business/security fields, admin-only `COMPANY` mutations, `<untrusted_memory>` prompt framing via `ContextBuilder`, `/api/v1/memories` endpoints, and `46/46` passing tests.
 
 ### 3. AI Engineering Concepts & System Design Logic
 - **Hierarchical / Tiered Memory Architecture**:

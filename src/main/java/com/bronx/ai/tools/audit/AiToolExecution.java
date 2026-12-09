@@ -42,6 +42,9 @@ public class AiToolExecution {
     @Column(name = "run_id", nullable = false, updatable = false)
     private UUID runId;
 
+    @Column(name = "step_id")
+    private UUID stepId;
+
     @Column(name = "tool_name", nullable = false, length = 120)
     private String toolName;
 
@@ -118,6 +121,14 @@ public class AiToolExecution {
 
     public UUID getRunId() {
         return runId;
+    }
+
+    public UUID getStepId() {
+        return stepId;
+    }
+
+    public void setStepId(UUID stepId) {
+        this.stepId = stepId;
     }
 
     public String getToolName() {
