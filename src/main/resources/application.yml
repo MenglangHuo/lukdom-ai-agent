@@ -1,0 +1,126 @@
+spring:
+  application:
+    name: crm-ai-agent
+
+  threads:
+    virtual:
+      enabled: true
+
+  servlet:
+    multipart:
+      max-file-size: 15MB
+      max-request-size: 16MB
+
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_HOST_PORT:54329}/${POSTGRES_DB:crm_ai_agent}
+    username: ${POSTGRES_USER:crm_ai_user}
+    password: ${POSTGRES_PASSWORD:change-me-local-dev-only}
+    hikari:
+      pool-name: crm-ai-hikari
+      maximum-pool-size: 15
+      minimum-idle: 3
+      connection-timeout: 10000
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+    locations: classpath:db/migration
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_HOST_PORT:63799}
+      password: ${REDIS_PASSWORD:change-me-redis-local-dev-only}
+      timeout: 2s
+
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:https://ollama.com}
+      init:
+        pull-model-strategy: never
+      chat:
+        options:
+          model: ${OLLAMA_CHAT_MODEL:gpt-oss:120b-cloud}
+      embedding:
+        options:
+          model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+    vectorstore:
+      pgvector:
+        initialize-schema: false
+        dimensions: 768
+        distance-type: cosine_distance
+        index-type: hnsw
+
+server:
+  port: ${APP_PORT:8095}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+      probes:
+        enabled: true
+  tracing:
+    enabled: ${OTEL_TRACING_ENABLED:false}
+    sampling:
+      probability: ${OTEL_TRACING_SAMPLING_PROBABILITY:0.1}
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
+    logging:
+      export:
+        otlp:
+          enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false
+
+bronx:
+  ai:
+    provider:
+      default-provider: ${AI_DEFAULT_PROVIDER:ollama}
+      ollama:
+        base-url: ${OLLAMA_BASE_URL:https://ollama.com}
+        api-key: ${OLLAMA_API_KEY:}
+        chat-model: ${OLLAMA_CHAT_MODEL:gpt-oss:120b-cloud}
+        embedding-model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+    crm:
+      base-url: ${CRM_API_BASE_URL:http://localhost:8090/api}
+      connect-timeout-ms: ${CRM_API_CONNECT_TIMEOUT_MS:3000}
+      read-timeout-ms: ${CRM_API_READ_TIMEOUT_MS:10000}
+    security:
+      jwt:
+        rsa-public-key-base64: ${JWT_PUBLIC_KEY:}
+        issuer: ${JWT_ISSUER:bronx-crm}
+        clock-skew-seconds: ${JWT_CLOCK_SKEW_SECONDS:30}
+    rag:
+      embedding-dimensions: ${RAG_EMBEDDING_DIMENSIONS:768}
+      chunk-size-chars: ${RAG_CHUNK_SIZE_CHARS:1200}
+      chunk-overlap-chars: ${RAG_CHUNK_OVERLAP_CHARS:120}
+      default-top-k: ${RAG_DEFAULT_TOP_K:5}
+      max-top-k: ${RAG_MAX_TOP_K:20}
+      min-similarity-score: ${RAG_MIN_SIMILARITY:0.55}
+      max-context-tokens: ${RAG_MAX_CONTEXT_TOKENS:4000}
+      max-rag-context-tokens: ${RAG_MAX_RAG_CONTEXT_TOKENS:2000}
+
+logging:
+  level:
+    root: INFO
+    com.bronx.ai: INFO

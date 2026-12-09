@@ -1,0 +1,21 @@
+# Build outputs
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+# Environment & secrets (NEVER commit)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.jks
+
+# IDEs & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+*.log

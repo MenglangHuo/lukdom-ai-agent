@@ -1,0 +1,89 @@
+services:
+  postgres:
+    image: crm-ai-postgres:17-pgvector-postgis
+    container_name: crm-ai-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-crm_ai_agent}
+      POSTGRES_USER: ${POSTGRES_USER:-crm_ai_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-dev-only}
+      TZ: UTC
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-54329}:5432"
+    volumes:
+      - crm_ai_pgdata:/var/lib/postgresql/data
+    networks:
+      - crm-ai-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-crm_ai_user} -d ${POSTGRES_DB:-crm_ai_agent}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: crm-ai-redis
+    restart: unless-stopped
+    command: >
+      redis-server
+      --requirepass ${REDIS_PASSWORD:-change-me-redis-local-dev-only}
+      --appendonly yes
+      --appendfsync everysec
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-63799}:6379"
+    volumes:
+      - crm_ai_redis:/data
+    networks:
+      - crm-ai-net
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"${REDIS_PASSWORD:-change-me-redis-local-dev-only}\" ping 2>/dev/null | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  crm-ai-agent:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: crm-ai-agent
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      APP_PORT: ${APP_PORT:-8095}
+      POSTGRES_HOST: postgres
+      POSTGRES_HOST_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-crm_ai_agent}
+      POSTGRES_USER: ${POSTGRES_USER:-crm_ai_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-dev-only}
+      REDIS_HOST: redis
+      REDIS_HOST_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-change-me-redis-local-dev-only}
+      AI_DEFAULT_PROVIDER: ${AI_DEFAULT_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-https://ollama.com}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-gpt-oss:120b-cloud}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      CRM_API_BASE_URL: ${CRM_API_BASE_URL:-http://host.docker.internal:8090/api}
+      OTEL_TRACING_ENABLED: ${OTEL_TRACING_ENABLED:-false}
+    ports:
+      - "${APP_PORT:-8095}:${APP_PORT:-8095}"
+    networks:
+      - crm-ai-net
+
+networks:
+  crm-ai-net:
+    driver: bridge
+
+volumes:
+  crm_ai_pgdata:
+    driver: local
+  crm_ai_redis:
+    driver: local

@@ -1,0 +1,9 @@
+# syntax=docker/dockerfile:1
+# PostgreSQL 17 + pgvector + PostGIS 3 for crm-ai-agent
+FROM pgvector/pgvector:pg17
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        postgresql-17-postgis-3 \
+        postgresql-17-postgis-3-scripts \
+    && rm -rf /var/lib/apt/lists/*

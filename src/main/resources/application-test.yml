@@ -1,0 +1,28 @@
+spring:
+  ai:
+    ollama:
+      base-url: http://localhost:11434
+      init:
+        pull-model-strategy: never
+
+management:
+  endpoint:
+    health:
+      show-details: always
+  tracing:
+    enabled: false
+
+bronx:
+  ai:
+    provider:
+      default-provider: ollama
+      ollama:
+        base-url: http://localhost:11434
+        api-key: ""
+        chat-model: test-chat-model
+        embedding-model: nomic-embed-text
+
+logging:
+  level:
+    com.bronx.ai: DEBUG
+    org.testcontainers: INFO

@@ -1,0 +1,106 @@
+# TASKS.md — Actionable Engineering Task Tracker
+
+Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `REVIEW` | `COMPLETED`
+
+---
+
+## Phase 0 — Project Foundation
+
+### FND-01: Workspace & Environment Inspection
+- **Status**: `COMPLETED`
+- **Acceptance Criteria**:
+  - [x] Verified directory contents, parent `.git` structure, existing `./ai/` Gradle stub, and sibling `../crm` integration context.
+  - [x] Verified local Java 25, Maven 3.9+, Docker, and Docker Compose versions.
+  - [x] Verified mutually compatible stable Spring Boot (`4.1.3`) and Spring AI (`2.0.3`) versions against official docs.
+
+### FND-02: Persistent Project Documentation System
+- **Status**: `COMPLETED`
+- **Acceptance Criteria**:
+  - [x] Create `AGENTS.md`, `AGENT.md`, `GEMINI.md`, `MEMORY.md`, `ROADMAP.md`, `TASKS.md`.
+  - [x] Create `ARCHITECTURE.md` (with Mermaid system, component, dependency, CRM, LLM, RAG, and agent lifecycle diagrams).
+  - [x] Create `DATABASE.md` (with Mermaid ERD, table definitions, indexes, tenant ownership, vector storage, migration history).
+  - [x] Create `SECURITY.md`, `DECISIONS.md`, `REVIEW.md`, `README.md`.
+
+### FND-03: Antigravity Rules, Skills, and Specialized Agents
+- **Status**: `COMPLETED`
+- **Acceptance Criteria**:
+  - [x] Create `.agents/rules/` (`java-spring.md`, `ai-engineering.md`, `database.md`, `security.md`, `testing.md`, `documentation.md`) with valid Antigravity YAML frontmatter.
+  - [x] Create `.agents/skills/` (`implement-module`, `code-review`, `agent-failure-testing`, `database-migration`) with `SKILL.md`.
+  - [x] Create `.agents/agents/` (`architect.md`, `java-engineer.md`, `ai-engineer.md`, `security-reviewer.md`).
+
+### FND-04: Technical Foundation & Infrastructure
+- **Status**: `COMPLETED`
+- **Acceptance Criteria**:
+  - [x] Author Maven `pom.xml` (Java 25, Spring Boot `4.1.3`, Spring AI `2.0.3`, Flyway, PostgreSQL, Redis, Security, Actuator, OpenTelemetry, Testcontainers; no Lombok/MapStruct/LangChain4j).
+  - [x] Create `com.bronx.ai` modular monolith package layout and minimal bootstrap classes (application entry point, security baseline, provider config properties, health indicator).
+  - [x] Create `application.yml`, `application-dev.yml`, `application-test.yml`, `.env.example`, `.gitignore`, `Dockerfile`, `docker-compose.yml`.
+  - [x] Create Flyway baseline migrations enabling `pgvector` and defining the 13 `ai_*` core tables with tenant indexes and constraints.
+
+### FND-05: Foundation Verification
+- **Status**: `COMPLETED`
+- **Acceptance Criteria**:
+  - [x] `mvn clean compile` succeeds cleanly.
+  - [x] `mvn test` passes (`6/6` passed including Testcontainers PostgreSQL + `pgvector` + Redis + Flyway + Spring context + Security health check tests).
+  - [x] Docker Compose starts PostgreSQL (`pgvector`), Redis, and verifies `vector` extension (`0.8.7`) and Redis connectivity (`PONG`).
+  - [x] Live Spring Boot application starts against local Postgres + Redis, runs Flyway migrations, and `/actuator/health` responds `200 UP`.
+
+### FND-06: Initial Architecture & Security Self-Review
+- **Status**: `COMPLETED`
+- **Acceptance Criteria**:
+  - [x] Audit all generated files for contradictions, missing requirements, security gaps, and technical risks.
+  - [x] Record findings in `REVIEW.md` and finalize `MEMORY.md` and `TASKS.md`.
+
+---
+
+## Upcoming Milestones (Do Not Start Until Foundation Approved)
+
+### P01-00: Project 01 — Context Failure
+- **Status**: `COMPLETED`
+- **Acceptance Criteria**:
+  - [x] `ContextBuilder`, `ContextPolicy`, `ContextCompressor`, `ContextValidator`, `TokenEstimator`, versioned prompt templates (`prompts/rag-system.st`, `prompts/rag-user.st`), token budgets.
+  - [x] PDF/DOCX/TXT ingestion (`TikaDocumentReader`), chunking, embedding, admin-only CRUD + update replacement, tenant-filtered `pgvector` retrieval (`DocumentVectorStore`), REST API (`/api/v1/documents`), and `24/24` unit + Testcontainers integration/security/evaluation tests passing.
+
+### P02-00: Project 02 — Tool Failure
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] Authorized CRM API client, typed tool registry (customer, product, inventory, order, invoice, payment), resilience (timeout/retry/circuit breaker), execution logging.
+
+### P03-00: Project 03 — State Failure
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] Persistent state machine, execution checkpoints, idempotency keys, crash recovery.
+
+### P04-00: Project 04 — Memory Failure
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] Short-term, user-preference, and company-level memory with TTL, updates, and strict tenant isolation.
+
+### P05-00: Project 05 — Verification Failure
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] `VerificationService`, read-after-write verification, invariant checks, structured output validation.
+
+### P06-00: Project 06 — Permission Failure
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] RS256 JWT validation, `TenantContext`, RBAC, `ToolAuthorizationService`, audit logging, negative isolation tests.
+
+### P07-00: Project 07 — Looping
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] Iteration/tool/token/retry/time budgets, duplicate-call detection, safe termination explanations.
+
+### P08-00: Project 08 — Scope Drift
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] Intent classification, allowed tool policies, plan & scope validation, confirmation on scope shift.
+
+### P09-00: Project 09 — Bad Escalation
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] Risk & confidence scoring, approval workflow (`ai_approvals`), expiration/rejection/cancellation, no self-approval.
+
+### P10-00: Project 10 — Coordination Failure
+- **Status**: `TODO`
+- **Acceptance Criteria**:
+  - [ ] Orchestrator shared state, task ownership & concurrency locks, duplicate action prevention, trace propagation.
