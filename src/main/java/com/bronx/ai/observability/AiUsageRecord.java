@@ -55,6 +55,9 @@ public class AiUsageRecord {
     @Column(name = "latency_ms")
     private Integer latencyMs;
 
+    @Column(name = "trace_id", length = 64)
+    private String traceId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -141,6 +144,14 @@ public class AiUsageRecord {
 
     public Integer getLatencyMs() {
         return latencyMs;
+    }
+
+    public String getTraceId() {
+        return traceId;
+    }
+
+    public void setTraceId(String traceId) {
+        this.traceId = traceId;
     }
 
     public Instant getCreatedAt() {

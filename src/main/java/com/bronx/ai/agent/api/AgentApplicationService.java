@@ -122,7 +122,8 @@ public class AgentApplicationService {
                 run.getStartedAt(),
                 run.getCompletedAt(),
                 run.getCreatedAt(),
-                steps
+                steps,
+                run.getTraceId()
         );
     }
 

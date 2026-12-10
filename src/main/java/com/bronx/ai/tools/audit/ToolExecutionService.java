@@ -1,11 +1,16 @@
 package com.bronx.ai.tools.audit;
 
+import com.bronx.ai.audit.AuditLogService;
+import com.bronx.ai.audit.AuditOutcome;
+import com.bronx.ai.common.exception.ConcurrentCoordinationException;
 import com.bronx.ai.reliability.RetryPolicyGuard;
 import com.bronx.ai.reliability.RetryPolicyGuard.CircuitOpenException;
 import com.bronx.ai.reliability.RetryPolicyGuard.ExhaustedTransientException;
 import com.bronx.ai.reliability.guard.ExecutionLoopGuard;
 import com.bronx.ai.reliability.guard.LoopGuardException;
 import com.bronx.ai.reliability.guard.ScopePolicyGuard;
+import com.bronx.ai.reliability.lock.DistributedLockService;
+import com.bronx.ai.reliability.lock.ResourceLockKeyResolver;
 import com.bronx.ai.security.TenantContext;
 import com.bronx.ai.security.TenantContextHolder;
 import com.bronx.ai.security.ToolAuthorizationService;
@@ -19,6 +24,7 @@ import jakarta.validation.Validator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -28,6 +34,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -36,8 +43,9 @@ import java.util.stream.Collectors;
 
 /**
  * Executes CRM tool invocations inside {@link RetryPolicyGuard} after enforcing server-side
- * {@link ToolAuthorizationService} checks, {@link ScopePolicyGuard}, and {@link ExecutionLoopGuard}
- * budgets, persisting full tenant-scoped audit trails to {@code ai_tool_executions}.
+ * {@link ToolAuthorizationService} checks, {@link ScopePolicyGuard}, {@link ExecutionLoopGuard}
+ * budgets, HITL approvals, and tenant-scoped {@link DistributedLockService} write locks,
+ * persisting full tenant-scoped audit trails to {@code ai_tool_executions}.
  */
 @Service
 public class ToolExecutionService {
@@ -55,6 +63,9 @@ public class ToolExecutionService {
     private final JsonMapper jsonMapper;
     private final ToolExecutionHook toolExecutionHook;
     private final ObjectProvider<ApprovalExecutionHook> approvalExecutionHookProvider;
+    private final DistributedLockService distributedLockService;
+    private final ResourceLockKeyResolver resourceLockKeyResolver;
+    private final AuditLogService auditLogService;
 
     public ToolExecutionService(
             AiAgentRunStubRepository runStubRepository,
@@ -69,6 +80,40 @@ public class ToolExecutionService {
             ObjectProvider<ToolExecutionHook> toolExecutionHookProvider,
             ObjectProvider<ApprovalExecutionHook> approvalExecutionHookProvider
     ) {
+        this(
+                runStubRepository,
+                executionRepository,
+                retryPolicyGuard,
+                toolAuthorizationService,
+                scopePolicyGuard,
+                executionLoopGuard,
+                validator,
+                transactionTemplate,
+                jsonMapper,
+                toolExecutionHookProvider,
+                approvalExecutionHookProvider,
+                null,
+                null,
+                null);
+    }
+
+    @Autowired
+    public ToolExecutionService(
+            AiAgentRunStubRepository runStubRepository,
+            AiToolExecutionRepository executionRepository,
+            RetryPolicyGuard retryPolicyGuard,
+            ToolAuthorizationService toolAuthorizationService,
+            ScopePolicyGuard scopePolicyGuard,
+            ExecutionLoopGuard executionLoopGuard,
+            Validator validator,
+            TransactionTemplate transactionTemplate,
+            JsonMapper jsonMapper,
+            ObjectProvider<ToolExecutionHook> toolExecutionHookProvider,
+            ObjectProvider<ApprovalExecutionHook> approvalExecutionHookProvider,
+            ObjectProvider<DistributedLockService> distributedLockServiceProvider,
+            ObjectProvider<ResourceLockKeyResolver> resourceLockKeyResolverProvider,
+            ObjectProvider<AuditLogService> auditLogServiceProvider
+    ) {
         this.runStubRepository = runStubRepository;
         this.executionRepository = executionRepository;
         this.retryPolicyGuard = retryPolicyGuard;
@@ -80,6 +125,15 @@ public class ToolExecutionService {
         this.jsonMapper = jsonMapper;
         this.toolExecutionHook = toolExecutionHookProvider.getIfAvailable();
         this.approvalExecutionHookProvider = approvalExecutionHookProvider;
+        this.distributedLockService = distributedLockServiceProvider != null
+                ? distributedLockServiceProvider.getIfAvailable()
+                : null;
+        this.resourceLockKeyResolver = resourceLockKeyResolverProvider != null
+                ? resourceLockKeyResolverProvider.getIfAvailable()
+                : null;
+        this.auditLogService = auditLogServiceProvider != null
+                ? auditLogServiceProvider.getIfAvailable()
+                : null;
     }
 
     public <R, T> ToolResult<T> execute(
@@ -232,6 +286,57 @@ public class ToolExecutionService {
             );
         }
 
+        DistributedLockService.LockLease resourceLease = null;
+        if (descriptor.riskLevel() != ToolRiskLevel.READ_ONLY
+                && distributedLockService != null
+                && resourceLockKeyResolver != null) {
+            Optional<String> resourceLockKey = resourceLockKeyResolver.resolveWriteLockKey(
+                    companyId, descriptor, sanitizedRequestJson);
+            if (resourceLockKey.isPresent()) {
+                Optional<DistributedLockService.LockLease> acquired = distributedLockService.acquire(
+                        resourceLockKey.get(),
+                        distributedLockService.properties().resourceLockTtlMs());
+                if (acquired.isEmpty()) {
+                    String conflictMsg = "Concurrent write coordination conflict on CRM resource for tool '"
+                            + descriptor.toolName() + "'";
+                    ExecutionIds conflictIds = registerPendingExecution(
+                            activeBinding.orElse(null),
+                            companyId,
+                            userId,
+                            descriptor,
+                            idempotencyKey,
+                            sanitizedRequestJson,
+                            AiToolExecution.VerificationStatus.FAILED
+                    );
+                    finalizeExecution(
+                            conflictIds,
+                            companyId,
+                            descriptor.toolName(),
+                            AiToolExecution.ExecutionStatus.DENIED,
+                            0,
+                            0,
+                            null,
+                            conflictMsg,
+                            "FAILED"
+                    );
+                    if (auditLogService != null) {
+                        auditLogService.recordEvent(
+                                companyId,
+                                userId,
+                                activeRunId,
+                                "COORDINATION_LOCK_CONFLICT",
+                                "crm_lock",
+                                resourceLockKey.get(),
+                                AuditOutcome.DENIED,
+                                tenant.clientIp(),
+                                Map.of("toolName", descriptor.toolName(), "domain", descriptor.domain()));
+                    }
+                    throw new ConcurrentCoordinationException(conflictMsg);
+                }
+                resourceLease = acquired.get();
+            }
+        }
+
         AiToolExecution.VerificationStatus initialVerification = descriptor.riskLevel() == ToolRiskLevel.READ_ONLY
                 ? AiToolExecution.VerificationStatus.NOT_REQUIRED
                 : AiToolExecution.VerificationStatus.PENDING;
@@ -250,7 +355,7 @@ public class ToolExecutionService {
         String execIdStr = ids.executionId().toString();
         long startNanos = System.nanoTime();
 
-        try {
+        try (DistributedLockService.LockLease ignoredLease = resourceLease) {
             RetryPolicyGuard.AttemptOutcome<T> outcome = retryPolicyGuard.execute(
                     descriptor.domain(),
                     descriptor.riskLevel(),

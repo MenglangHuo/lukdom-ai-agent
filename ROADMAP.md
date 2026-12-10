@@ -220,21 +220,21 @@ Autonomous agents silently execute irreversible, high-impact actions (voiding pa
 
 ---
 
-## Project 10 — Coordination Failure (`TODO`)
+## Project 10 — Coordination Failure (`COMPLETED`)
 
 ### 1. The Failure Mode
 Two users (or a double-clicked browser button + background retry) trigger workflows touching the same customer/order concurrently, or future specialized sub-steps overwrite each other's state—causing **lost updates, race conditions, and duplicate CRM writes**.
 
-### 2. What We Will Build
-- **Single-Orchestrator Shared State (`com.bronx.ai.agent.orchestrator`)**: Coordinates planning, context assembly, tool execution, approval handoffs, and verification under one deterministic `AgentOrchestrator` state owner.
-- **Distributed Locks & Fencing (`com.bronx.ai.reliability.lock`)**: Redis-backed tenant-scoped entity/run locks (`ai:{companyId}:lock:run:{runId}` and `ai:{companyId}:lock:resource:{type}:{id}`) with TTL + optimistic locking (`@Version`) on `ai_agent_runs`.
-- **End-to-End Trace Correlation**: Propagate `traceId`, `runId`, `conversationId`, `companyId` across SLF4J MDC, Spring AI observations, `ai_audit_logs`, `ai_usage_records`, and OpenTelemetry spans (Grafana/Loki/Tempo ready).
-- **Optional Async Queueing (RabbitMQ)**: Only where justified (e.g., large bulk RAG document ingestion or post-approval background resumption) without breaking request correlation.
+### 2. What We Built
+- **Single-Orchestrator Shared State & CAS Fencing (`com.bronx.ai.agent.orchestrator`, `agent.state`)**: [`AgentOrchestrator`](file:///media/menglanghuo/Menglang/Bronx/crm-app/crm-agent/src/main/java/com/bronx/ai/agent/orchestrator/AgentOrchestrator.java) coordinates planning, context assembly, tool execution, approval handoffs, and verification under one deterministic state owner backed by [`AgentStateMachine.transitionExpected(...)`](file:///media/menglanghuo/Menglang/Bronx/crm-app/crm-agent/src/main/java/com/bronx/ai/agent/state/AgentStateMachine.java) CAS checks, JPA `@Version`, [`ConcurrentCoordinationException`](file:///media/menglanghuo/Menglang/Bronx/crm-app/crm-agent/src/main/java/com/bronx/ai/common/exception/ConcurrentCoordinationException.java) (`409 Conflict`), and scheduled [`StaleRunRecoveryJob`](file:///media/menglanghuo/Menglang/Bronx/crm-app/crm-agent/src/main/java/com/bronx/ai/agent/orchestrator/StaleRunRecoveryJob.java) sweeps.
+- **Distributed Locks & Fencing (`com.bronx.ai.reliability.lock`)**: Redis-backed tenant-scoped locks (`ai:{companyId}:lock:run:{runId}`, `ai:{companyId}:lock:idempotency:{sha256}`, `ai:{companyId}:lock:resource:{type}:{id}`) via [`DistributedLockService`](file:///media/menglanghuo/Menglang/Bronx/crm-app/crm-agent/src/main/java/com/bronx/ai/reliability/lock/DistributedLockService.java) (`SET NX PX` + atomic Lua compare-and-delete release + safe same-thread reentrancy) and [`ResourceLockKeyResolver`](file:///media/menglanghuo/Menglang/Bronx/crm-app/crm-agent/src/main/java/com/bronx/ai/reliability/lock/ResourceLockKeyResolver.java) protecting `AgentOrchestrator`, `ApprovalService`, and write tools in `ToolExecutionService` (`COORDINATION_LOCK_CONFLICT` audit + `409 Conflict`).
+- **End-to-End Trace Correlation (`com.bronx.ai.observability`)**: [`TraceCorrelationFilter`](file:///media/menglanghuo/Menglang/Bronx/crm-app/crm-agent/src/main/java/com/bronx/ai/observability/TraceCorrelationFilter.java) + [`CorrelationContextHolder`](file:///media/menglanghuo/Menglang/Bronx/crm-app/crm-agent/src/main/java/com/bronx/ai/observability/CorrelationContextHolder.java) + `logback-spring.xml` + Flyway `V5__trace_correlation_columns.sql` propagate sanitized `X-Trace-Id` / W3C `traceparent`, `runId`, `conversationId`, `userId`, and `companyId` across HTTP headers, SLF4J MDC, `ai_agent_runs`, `ai_audit_logs`, and `ai_usage_records`.
+- **Optional Async Queueing (RabbitMQ)**: Intentionally omitted in V1 per monolith-first design until asynchronous long-running background ingestion or approval workers demonstrate need.
 
 ### 3. AI Engineering Concepts & System Design Logic
-- **Single-Writer Principle & Optimistic Concurrency**: Keeping one orchestrator responsible for mutating `ai_agent_runs` combined with JPA `@Version` / atomic `WHERE state = :expectedState` SQL updates eliminates split-brain state corruption.
-- **Distributed Mutual Exclusion with Safe TTL**: Redis `SET key token NX PX ttl` + atomic Lua compare-and-delete ensures concurrent duplicate executions for the same idempotency key or CRM resource serialize cleanly, while bounded TTL prevents permanent deadlocks if a node crashes.
-- **Observability as a First-Class Reliability Control**: Correlating every LLM prompt, vector query, CRM API call, and token cost under one `traceId` + `runId` makes non-deterministic agent failures debuggable in seconds.
+- **Single-Writer Principle & Optimistic Concurrency**: Keeping one orchestrator responsible for mutating `ai_agent_runs` combined with JPA `@Version` + expected-state CAS guards eliminates split-brain state corruption.
+- **Distributed Mutual Exclusion with Safe TTL**: Redis `SET key token NX PX ttl` + atomic Lua compare-and-delete ensures concurrent duplicate executions for the same idempotency key, approval decision, or CRM resource serialize cleanly, while bounded TTL and owner-token verification prevent permanent deadlocks or accidental cross-holder deletion.
+- **Observability as a First-Class Reliability Control**: Correlating every LLM prompt, CRM API call, audit event, and token cost under one `traceId` + `runId` makes non-deterministic agent failures debuggable in seconds.
 
 ---
 
@@ -247,5 +247,5 @@ Two users (or a double-clicked browser button + background retry) trigger workfl
    - Zero-trust tenant scoping (`TenantContext`), untrusted-data framing, PII minimization before sending CRM records to external LLM APIs, and `ai_audit_logs`.
 3. **Observability & Cost Governance**:
    - OpenTelemetry tracing (`spring-boot-starter-opentelemetry`), Actuator probes, structured JSON logging (`logback-spring.xml`), and per-tenant token/USD tracking in `ai_usage_records`.
-4. **Automated AI Evaluation Harness (`com.bronx.ai.evaluation` + `ai_evaluations`)**:
-   - Repeatable regression datasets measuring retrieval precision@k, prompt-injection resistance, tool selection accuracy, scope adherence, verification enforcement, and refusal quality on every milestone.
+4. **Automated AI Evaluation Harness (`com.bronx.ai.evaluation` + `ai_evaluations` — `COMPLETED`)**:
+   - Repeatable versioned regression dataset (`src/main/resources/evaluations/failure-modes-v1.json`, `27` cases across all `10` `EvaluationCategory`s) loaded safely via `EvaluationDatasetLoader`, executed deterministically by `FailureModeEvaluator` beans wired to real production policies/validators/guards, persisted to `ai_evaluations` (`V6` tenant index) via `EvaluationRunnerService`, and exposed via RBAC-protected `/api/v1/evaluations` (`POST /run`, `GET /`, `GET /summary`).

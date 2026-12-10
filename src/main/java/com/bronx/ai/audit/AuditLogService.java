@@ -65,20 +65,23 @@ public class AuditLogService {
         String truncatedEventType = truncate(eventType, 100);
         String truncatedIp = truncate(ipAddress, 64);
 
+        String traceId = truncate(com.bronx.ai.observability.CorrelationContextHolder.currentTraceIdOrNull(), 64);
         try {
             requiresNewTx.executeWithoutResult(
-                    status ->
-                            auditLogRepository.save(
-                                    new AiAuditLog(
-                                            companyId,
-                                            actorUserId,
-                                            runId,
-                                            truncatedEventType,
-                                            truncatedResourceType,
-                                            truncatedResourceId,
-                                            outcome,
-                                            truncatedIp,
-                                            sanitizedDetailsJson)));
+                    status -> {
+                        AiAuditLog entity = new AiAuditLog(
+                                companyId,
+                                actorUserId,
+                                runId,
+                                truncatedEventType,
+                                truncatedResourceType,
+                                truncatedResourceId,
+                                outcome,
+                                truncatedIp,
+                                sanitizedDetailsJson);
+                        entity.setTraceId(traceId);
+                        auditLogRepository.save(entity);
+                    });
         } catch (RuntimeException ex) {
             log.atWarn()
                     .addKeyValue("companyId", companyId)

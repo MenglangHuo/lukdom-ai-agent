@@ -16,7 +16,35 @@ public record AuditLogDto(
         AuditOutcome outcome,
         String ipAddress,
         String details,
-        Instant createdAt) {
+        Instant createdAt,
+        String traceId) {
+
+    public AuditLogDto(
+            UUID id,
+            long companyId,
+            Long actorUserId,
+            UUID runId,
+            String eventType,
+            String resourceType,
+            String resourceId,
+            AuditOutcome outcome,
+            String ipAddress,
+            String details,
+            Instant createdAt) {
+        this(
+                id,
+                companyId,
+                actorUserId,
+                runId,
+                eventType,
+                resourceType,
+                resourceId,
+                outcome,
+                ipAddress,
+                details,
+                createdAt,
+                null);
+    }
 
     public static AuditLogDto fromEntity(AiAuditLog entity) {
         return new AuditLogDto(
@@ -30,6 +58,7 @@ public record AuditLogDto(
                 entity.getOutcome(),
                 entity.getIpAddress(),
                 entity.getDetails(),
-                entity.getCreatedAt());
+                entity.getCreatedAt(),
+                entity.getTraceId());
     }
 }

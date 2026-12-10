@@ -34,4 +34,17 @@ public interface AiAgentRunRepository extends JpaRepository<AiAgentRun, UUID> {
             @Param("states") List<AgentRunState> states,
             @Param("cutoff") Instant cutoff
     );
+
+    @Query("""
+            SELECT r
+              FROM AiAgentRun r
+             WHERE r.state IN :states
+               AND r.updatedAt < :cutoff
+             ORDER BY r.updatedAt ASC
+            """)
+    List<AiAgentRun> findStaleRecoverableRunsBefore(
+            @Param("states") List<AgentRunState> states,
+            @Param("cutoff") Instant cutoff,
+            Pageable pageable
+    );
 }

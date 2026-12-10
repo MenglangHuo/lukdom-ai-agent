@@ -50,6 +50,9 @@ public class AiAuditLog {
     @Column(name = "ip_address", length = 64)
     private String ipAddress;
 
+    @Column(name = "trace_id", length = 64)
+    private String traceId;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "details", nullable = false, columnDefinition = "jsonb")
     private String details = "{}";
@@ -124,6 +127,14 @@ public class AiAuditLog {
 
     public String getIpAddress() {
         return ipAddress;
+    }
+
+    public String getTraceId() {
+        return traceId;
+    }
+
+    public void setTraceId(String traceId) {
+        this.traceId = traceId;
     }
 
     public String getDetails() {

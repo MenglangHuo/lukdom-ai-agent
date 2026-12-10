@@ -1,5 +1,6 @@
 package com.bronx.ai.common.web;
 
+import com.bronx.ai.common.exception.ConcurrentCoordinationException;
 import com.bronx.ai.common.exception.DuplicateDocumentException;
 import com.bronx.ai.common.exception.IdempotencyConflictException;
 import com.bronx.ai.common.exception.InvalidStateTransitionException;
@@ -58,6 +59,14 @@ public class GlobalExceptionHandler {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
         detail.setTitle("Idempotency Conflict");
         detail.setType(URI.create("urn:bronx:ai:error:idempotency-conflict"));
+        return detail;
+    }
+
+    @ExceptionHandler(ConcurrentCoordinationException.class)
+    public ProblemDetail handleConcurrentCoordination(ConcurrentCoordinationException ex) {
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+        detail.setTitle("Concurrent Coordination Conflict");
+        detail.setType(URI.create("urn:bronx:ai:error:concurrent-conflict"));
         return detail;
     }
 

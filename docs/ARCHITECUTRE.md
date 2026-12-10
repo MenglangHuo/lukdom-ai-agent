@@ -1,6 +1,6 @@
-# System Architecture — Implemented Snapshot (Through Project 09)
+# System Architecture — Implemented Snapshot (Through Track 4 Evaluation Harness)
 
-> Authoritative detailed architecture lives in [`../ARCHITECTURE.md`](../ARCHITECTURE.md). This document summarizes the **currently running modular-monolith architecture** across Phases 0–9 (`95/95` verified tests).
+> Authoritative detailed architecture lives in [`../ARCHITECTURE.md`](../ARCHITECTURE.md). This document summarizes the **currently running modular-monolith architecture** across Phases 0–10 + Cross-Cutting Track 4 (`116/116` verified tests).
 
 ---
 
@@ -18,7 +18,8 @@
 | **Project 07** | Looping (Budgets, Cycle Guard & Usage) | `COMPLETED` | `reliability.guard` (`ExecutionLoopGuard`, `RunBudgetTracker`, `LoopGuardProperties`, `LoopGuardException`), `observability` (`AiUsageRecord`, `UsageTrackingService`, `/api/v1/usage`) wired into `AgentCheckpointAdvisor`, `ToolExecutionService`, `AgentOrchestrator` |
 | **Project 08** | Scope Drift (Intent & Allowlist Guards) | `COMPLETED` | `agent.planner` (`AgentIntent`, `IntentClassifier`, `AllowedToolPolicy`, `PlanValidator`, `AgentPlan`), `reliability.guard` (`ScopePolicyGuard`, `ScopePolicyContext`, `ScopeContextHolder`), `confirmScopeChange` confirmation escalation in `AgentOrchestrator` + `ToolExecutionService` |
 | **Project 09** | Bad Escalation (HITL Approvals) | `COMPLETED` | Flyway `V4` (`chk_ai_approvals_no_self_decision`), `approval` (`RiskEscalationService`, `ApprovalExecutionBridge`, `ApprovalService`, `ApprovalExpirationJob`, `/api/v1/approvals`), `ApprovalExecutionHook` SPI, `AgentToolExecutionConfiguration` exception rethrow, `WAITING_APPROVAL` pause (`202 Accepted`) & `resumeApprovedRun(...)` |
-| **Project 10** | Coordination Failure | `TODO` | Scheduled in [`../ROADMAP.md`](../ROADMAP.md) |
+| **Project 10** | Coordination Failure (Locks & Traces) | `COMPLETED` | Flyway `V5` (`trace_id` columns + indexes), `reliability.lock` (`DistributedLockService` Redis `SET NX PX` + Lua compare-and-delete, `TenantLockKey`, `ResourceLockKeyResolver`, `LockProperties`), `AgentStateMachine.transitionExpected(...)` CAS guard, `ConcurrentCoordinationException` (`409`), `StaleRunRecoveryJob`, `TraceCorrelationFilter` + `CorrelationContextHolder` + `logback-spring.xml` |
+| **Track 4** | Automated AI Evaluation Harness | `COMPLETED` | Flyway `V6` (`ai_evaluations` company index), `evaluation` (`EvaluationDatasetLoader`, `evaluations/failure-modes-v1.json` 27 cases across all 10 failure modes, 10 `FailureModeEvaluator` beans, `EvaluationRunnerService`, `EvaluationController` `/api/v1/evaluations`) |
 
 ---
 
@@ -27,7 +28,7 @@
 ```text
 com.bronx.ai
 ├── common
-│   ├── exception   # ResourceNotFoundException, DuplicateDocumentException, InvalidStateTransitionException, IdempotencyConflictException
+│   ├── exception   # ResourceNotFoundException, DuplicateDocumentException, InvalidStateTransitionException, IdempotencyConflictException, ConcurrentCoordinationException
 │   └── web         # GlobalExceptionHandler (RFC 7807 ProblemDetail)
 ├── audit           # AiAuditLog, AuditOutcome, AiAuditLogRepository, AuditLogService, api/{AuditLogController, AuditLogApplicationService, AuditLogDto}
 ├── approval        # api/{ApprovalController, ApprovalApplicationService, dto/*}, config/ApprovalProperties, domain/{AiApproval, ApprovalStatus, AiApprovalRepository}, service/{RiskEscalationService, ApprovalExecutionBridge, ApprovalService, ApprovalExpirationJob, ApprovalProposal}
@@ -59,9 +60,10 @@ com.bronx.ai
 │   ├── planner     # AgentIntent, AgentPlan, IntentClassifier, AllowedToolPolicy, PlanValidator
 │   ├── state       # AgentStateMachine, StepCheckpointService, AgentRunContext, AgentRunContextHolder, AgentToolExecutionHook
 │   ├── verification# VerificationService, WriteToolVerifier, OrderWriteVerifier, StructuredOutputValidator, VerificationOutcome
-│   └── orchestrator# AgentProperties, AgentToolExecutionConfiguration, AgentCheckpointAdvisor, AgentOrchestrator, AgentRecoveryService
-├── reliability     # ResilienceProperties, CrmCircuitBreaker, RetryPolicyGuard, guard/{ExecutionLoopGuard, RunBudgetTracker, LoopGuardProperties, LoopGuardException, LoopStopReason, LoopGuardContextHolder, ScopePolicyGuard, ScopePolicyContext, ScopeContextHolder}
-└── observability   # PgVectorHealthIndicator, AiUsageRecord, AiUsageRecordRepository, UsageTrackingService, api/{UsageController, UsageApplicationService, UsageRecordDto}
+│   └── orchestrator# AgentProperties, AgentToolExecutionConfiguration, AgentCheckpointAdvisor, AgentOrchestrator, AgentRecoveryService, StaleRunRecoveryJob
+├── reliability     # ResilienceProperties, CrmCircuitBreaker, RetryPolicyGuard, guard/{ExecutionLoopGuard, RunBudgetTracker, LoopGuardProperties, LoopGuardException, LoopStopReason, LoopGuardContextHolder, ScopePolicyGuard, ScopePolicyContext, ScopeContextHolder}, lock/{LockProperties, TenantLockKey, DistributedLockService, ResourceLockKeyResolver}
+├── observability   # PgVectorHealthIndicator, TraceCorrelationFilter, CorrelationContext, CorrelationContextHolder, AiUsageRecord, AiUsageRecordRepository, UsageTrackingService, api/{UsageController, UsageApplicationService, UsageRecordDto}
+└── evaluation      # config/EvaluationProperties, domain/{AiEvaluation, AiEvaluationRepository, EvaluationCategory}, dataset/{EvaluationDataset, EvaluationTestCase, EvaluationDatasetLoader}, evaluator/{FailureModeEvaluator + 10 failure-mode evaluators}, service/EvaluationRunnerService, api/{EvaluationController, dto/*}
 ```
 
 ---

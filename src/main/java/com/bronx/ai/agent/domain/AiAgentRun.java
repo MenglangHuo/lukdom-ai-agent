@@ -73,6 +73,9 @@ public class AiAgentRun {
     @Column(name = "version", nullable = false)
     private long version;
 
+    @Column(name = "trace_id", length = 64)
+    private String traceId;
+
     @Column(name = "started_at")
     private Instant startedAt;
 
@@ -204,6 +207,14 @@ public class AiAgentRun {
 
     public long getVersion() {
         return version;
+    }
+
+    public String getTraceId() {
+        return traceId;
+    }
+
+    public void setTraceId(String traceId) {
+        this.traceId = traceId;
     }
 
     public Instant getStartedAt() {

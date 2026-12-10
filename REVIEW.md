@@ -1,6 +1,6 @@
 # REVIEW.md — Engineering Review Findings & Technical Debt Log
 
-Last Review: `2026-12-09` (Project 09 — Bad Escalation — Post-Verification Review)
+Last Review: `2026-12-10` (Cross-Cutting Track 4 — Automated AI Evaluation Harness — Post-Verification Review)
 
 ## Active Findings & Risks
 
@@ -13,8 +13,18 @@ Last Review: `2026-12-09` (Project 09 — Bad Escalation — Post-Verification R
 | `REV-005` | Low | Spring AI `PgVectorStore` Bean | `spring-ai-starter-vector-store-pgvector` auto-configures a `PgVectorStore` bean referencing default table `vector_store` (with `initialize-schema: false`, so no unmanaged DDL was executed—verified in integration test). Project 01 will either map Spring AI's store or use explicit tenant-scoped JDBC/pgvector queries against `ai_document_chunks`. | `RESOLVED` | Excluded `PgVectorStoreAutoConfiguration` in `CrmAiAgentApplication` and implemented `DocumentVectorStore` using native SQL (`JdbcClient`) over `ai_document_chunks` joined with `ai_documents` enforcing `company_id` and `status = 'ACTIVE'`. |
 | `REV-006` | Low | Java 25 Runtime Warning | Netty logs a JDK 25 restricted-method advisory (`java.lang.System::loadLibrary`) unless `--enable-native-access=ALL-UNNAMED` is passed. | `OPEN` | Add `--enable-native-access=ALL-UNNAMED` to `Dockerfile` `JAVA_OPTS` and Surefire configuration when tuning production runtime flags. |
 | `REV-007` | Info | Git Repository Boundary | `.git` resides in parent directory `/media/menglanghuo/Menglang/Bronx/crm-app`; `crm-agent/` is currently untracked alongside modified sibling `../crm-dashboard`. | `OPEN` | Confirm whether `crm-agent/` should be committed inside the parent monorepo or initialized as an independent git repository. |
-| `REV-008` | Low | Paginated JSON Stability | Spring Data logs `Serializing PageImpl instances as-is is not supported` when returning `Page<DocumentResponse>`, `Page<ToolExecutionDto>`, `Page<AgentRunResponse>`, `Page<ConversationResponse>`, `Page<AuditLogDto>`, and `Page<UsageRecordDto>`. | `OPEN` | Adopt `PagedModel` or `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` before external dashboard clients rely on pagination JSON shape. |
+| `REV-008` | Low | Paginated JSON Stability | Spring Data logs `Serializing PageImpl instances as-is is not supported` when returning `Page<DocumentResponse>`, `Page<ToolExecutionDto>`, `Page<AgentRunResponse>`, `Page<ConversationResponse>`, `Page<AuditLogDto>`, `Page<UsageRecordDto>`, and `Page<EvaluationCaseResultDto>`. | `OPEN` | Adopt `PagedModel` or `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` before external dashboard clients rely on pagination JSON shape. |
 | `REV-009` | Low | Write Tool Verifier Extensibility | Currently only `createDraftOrder` is registered as a mutating CRM tool (`OrderWriteVerifier`). Adding future write tools (invoice/payment mutations) without a matching `WriteToolVerifier` intentionally fails closed in `VerificationService`. | `OPEN` | Implement a paired `WriteToolVerifier` bean whenever any new non-`READ_ONLY` CRM `@Tool` is added. |
+
+## Verification Audit (Cross-Cutting Track 4 — Automated AI Evaluation Harness)
+
+- **Automated Tests**: `./mvnw test` passed `116/116` (`0` failures, `0` errors, `0` skipped) including `EvaluationDatasetLoaderTest`, `EvaluationRunnerServiceTest`, and Testcontainers PG17 + Redis `EvaluationIntegrationTest` (with Flyway `V6__evaluation_company_index.sql` validated).
+- **Failure-Mode Suite, Security & Side-Effect Isolation Coverage**: Verified 27/27 regression cases across all 10 `EvaluationCategory`s (`failure-modes-v1.json`) exercising real production policies/guards (`ContextValidator`, `RetryPolicyGuard`, `CrmCircuitBreaker`, `AgentRunState`, `MemoryPolicyValidator`, `StructuredOutputValidator`, `ToolAuthorizationService`, `ExecutionLoopGuard`, `IntentClassifier`/`AllowedToolPolicy`/`PlanValidator`/`ScopePolicyGuard`, `RiskEscalationService`, `ResourceLockKeyResolver`), ephemeral circuit-breaker & audit isolation so live tenant state is never polluted, path-traversal dataset rejection (`400 Bad Request`), fail-closed RBAC denials (`403 Forbidden` + `EVALUATION_RUN_DENIED` audit log), and strict cross-tenant isolation (`Company 202` sees `0` Company `101` evaluation rows).
+
+## Verification Audit (Project 10 — Coordination Failure)
+
+- **Automated Tests**: `./mvnw test` passed `108/108` (`0` failures, `0` errors, `0` skipped) including `DistributedLockServiceTest`, `TraceCorrelationFilterTest`, `AgentStateMachineConcurrencyTest`, and Testcontainers PG17 + Redis `CoordinationFailureIntegrationTest` (with Flyway `V5__trace_correlation_columns.sql` validated).
+- **Concurrency, Fencing & Trace Propagation Coverage**: Verified parallel duplicate `POST /api/v1/agent/runs` submissions with identical `Idempotency-Key` executing exactly one CRM write while contending callers receive `409 Conflict`, parallel `/approve` vs `/reject` races serializing under run locks (`409` for rival caller, `1` CRM write), entity write-lock contention failing fast with `409` + `COORDINATION_LOCK_CONFLICT` audit within the same tenant while another tenant touching the same `customerId` succeeds freely, Redis Lua compare-and-delete preserving newer holders' tokens after expired lease close, end-to-end `traceId` propagation across HTTP headers/`ai_agent_runs`/`ai_audit_logs`/`ai_usage_records`, and `StaleRunRecoveryJob` recovering stale `VERIFYING` runs while leaving `WAITING_APPROVAL` untouched.
 
 ## Verification Audit (Project 09 — Bad Escalation)
 

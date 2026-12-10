@@ -180,9 +180,10 @@ class ApprovalServiceTest {
 
         when(approvalRepository.findByIdAndCompanyId(approvalId, 101L)).thenReturn(Optional.of(pending));
         when(approvalRepository.saveAndFlush(any(AiApproval.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(agentStateMachine.transition(
+        when(agentStateMachine.transitionExpected(
                 eq(runId),
                 eq(101L),
+                eq(AgentRunState.WAITING_APPROVAL),
                 eq(AgentRunState.FAILED),
                 eq(null),
                 eq(AgentVerificationStatus.NOT_REQUIRED),

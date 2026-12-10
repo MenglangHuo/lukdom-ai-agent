@@ -85,21 +85,27 @@ Verified against local runtime, official Spring documentation, and Maven Central
 - **Project 09 — Bad Escalation (`COMPLETED` & Verified)**:
   - **Database & Risk Classification (`V4` & `com.bronx.ai.approval`)**: Flyway `V4__approval_separation_of_duties.sql` adds `chk_ai_approvals_no_self_decision` (`decided_by IS NULL OR decided_by <> requested_by`) on `ai_approvals`; `ApprovalProperties` (`bronx.ai.approval`) and `RiskEscalationService` escalate `FINANCIAL_MUTATION` tools, bulk `HIGH_RISK_WRITE` (`totalQuantity >= 10`), sensitive payload keywords, and low confidence (`< 0.70`).
   - **HITL Pause-and-Resume & Separation of Duties**: `ApprovalExecutionHook` SPI + `ApprovalExecutionBridge` throw `ApprovalRequiredException` through `AgentToolExecutionConfiguration` (`DefaultToolExecutionExceptionProcessor` wired via `ToolCallAdvisor` in `ModelRoutingService`), aborting the ReAct tool loop cleanly; `AgentOrchestrator` records `APPROVAL_REQUEST` + `WAITING_APPROVAL` (`202 Accepted` with `pendingApprovalId`, `0` CRM writes). `ApprovalController` (`/api/v1/approvals`) + `ApprovalService` enforce `ai:approval:decide`, expiration checks, and `APPROVAL_SELF_DECISION_DENIED` (`403`), invoke `AgentOrchestrator.resumeApprovedRun(...)` once on approval with read-after-write verification (`COMPLETED` + `VERIFIED`), support `/reject` (`FAILED`) and `/cancel` (`CANCELLED`), and run `@Scheduled` `ApprovalExpirationJob` (`EXPIRED` + `TIMED_OUT`), `95/95` total tests passing.
+- **Project 10 — Coordination Failure (`COMPLETED` & Verified)**:
+  - **Distributed Locks & CAS Fencing (`com.bronx.ai.reliability.lock`, `AgentStateMachine`, `AgentOrchestrator`, `ApprovalService`, `ToolExecutionService`)**: `LockProperties` (`bronx.ai.lock`), `TenantLockKey` (`ai:{companyId}:lock:{run|idempotency|resource}:...`), `DistributedLockService` (Redis `SET NX PX` + atomic Lua compare-and-delete release + safe same-thread reentrancy), and `ResourceLockKeyResolver` enforce mutual exclusion across concurrent duplicate `Idempotency-Key` submissions, simultaneous `/approve`/`/reject`/`/cancel` decisions, and overlapping tenant entity writes (`ConcurrentCoordinationException` -> RFC 7807 `409 Conflict` + `COORDINATION_LOCK_CONFLICT` audit). Added `AgentStateMachine.transitionExpected(...)` CAS checks, `ObjectOptimisticLockingFailureException` translation, and `@Scheduled` `StaleRunRecoveryJob` sweeps.
+  - **End-to-End Trace Correlation (`V5` & `com.bronx.ai.observability`)**: Flyway `V5__trace_correlation_columns.sql` adds `trace_id` columns + partial `(company_id, trace_id)` indexes to `ai_agent_runs`, `ai_audit_logs`, and `ai_usage_records`; `TraceCorrelationFilter` + `CorrelationContextHolder` + `logback-spring.xml` propagate sanitized `X-Trace-Id` / W3C `traceparent`, `companyId`, `userId`, `runId`, and `conversationId` across HTTP headers, logs, and persisted records (`108/108` total tests passing).
+- **Cross-Cutting Track 4 — Automated AI Evaluation Harness (`COMPLETED` & Verified)**:
+  - **Dataset, Persistence & Index (`V6`, `com.bronx.ai.evaluation.domain`, `.dataset`, `.config`)**: Flyway `V6__evaluation_company_index.sql` adds `idx_ai_evaluations_company_dataset_executed`; `AiEvaluation` + strictly `company_id`-scoped `AiEvaluationRepository` map `ai_evaluations`; `EvaluationDatasetLoader` safely loads `evaluations/failure-modes-v1.json` (`27` cases covering all `10` `EvaluationCategory`s) with path-traversal rejection; `EvaluationProperties` (`bronx.ai.evaluation`) configures default dataset, pass threshold (`0.85`), and case budget (`100`).
+  - **10 Failure-Mode Evaluators & REST API (`.evaluator`, `.service`, `.api`)**: 10 deterministic `FailureModeEvaluator` beans (`ContextRagInjectionEvaluator`, `ToolFailureResilienceEvaluator`, `StateMachineReplayEvaluator`, `MemoryPolicyIsolationEvaluator`, `VerificationOutputEvaluator`, `PermissionRbacEvaluator`, `LoopBudgetGuardEvaluator`, `ScopeDriftPlannerEvaluator`, `ApprovalEscalationEvaluator`, `CoordinationLockIsolationEvaluator`) exercise real production policies/validators/guards without polluting live tenant circuit breakers or `ai_audit_logs`; `EvaluationRunnerService` + `EvaluationController` (`/api/v1/evaluations/run`, `/api/v1/evaluations`, `/api/v1/evaluations/summary`) enforce `EVALUATION:RUN` / `EVALUATION:READ` (or Company Admin) and strict tenant isolation (`116/116` total tests passing).
 
 ## 6. Current Implementation Progress
 
-- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), Project 03 (State Failure), Project 04 (Memory Failure), Project 05 (Verification Failure), Project 06 (Permission Failure), Project 07 (Looping), Project 08 (Scope Drift), and Project 09 (Bad Escalation).
-- **Next Recommended Milestone**: Project 10 — Coordination Failure (concurrent write/approval lock guards, stale-run sweeps, and cross-module failure-injection integration).
+- **Completed Milestones**: Phase 0 (Foundation), all 10 Failure-Mode Projects (Projects 01–10), and Cross-Cutting Track 4 (Automated AI Evaluation Harness `com.bronx.ai.evaluation`).
+- **Next Recommended Optional Track**: External multi-provider routing adapters (OpenAI / Google Gemini / Anthropic Claude) behind `ModelRoutingService` and/or optional live LLM-as-judge evaluators.
 
 ## 7. Known Bugs and Limitations
 
 - `AiAgentRunStub` remains only as a fallback anchor when `@Tool` methods are executed standalone outside an active `AgentOrchestrator` run.
 - Only `createDraftOrder` currently has a `WriteToolVerifier` (`OrderWriteVerifier`); adding new non-`READ_ONLY` write tools requires registering a paired `WriteToolVerifier` (otherwise `VerificationService` fails closed).
-- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, `ConversationController`, `AuditLogController`, `UsageController`, and `ApprovalController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
+- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, `ConversationController`, `AuditLogController`, `UsageController`, `ApprovalController`, and `EvaluationController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
 
 ## 8. Pending Tasks
 
-- User review of Project 09 and approval to proceed to **Project 10 — Coordination Failure** (`P10-00`).
+- User review of **Cross-Cutting Track 4 — Automated AI Evaluation Harness** (`EVAL-01`); confirm next priority (e.g., OpenAI/Gemini/Anthropic provider adapters or final monorepo review/commit).
 
 ## 9. Important Lessons Learned
 
@@ -115,11 +121,12 @@ Verified against local runtime, official Spring documentation, and Maven Central
 - **Spring DI Multi-Constructor Rule & Lazy SPI Cycle Prevention**:
   - When a Spring bean has a second test-only constructor (like `CrmCircuitBreaker`), annotate the primary constructor with `@Autowired` so Spring doesn't look for a default `<init>()`.
   - Use lazy `ObjectProvider<...>` lookups at invocation time (not eager constructor resolution) across `ToolExecutionService` <-> `ApprovalExecutionHook` <-> `ToolRegistry` to prevent circular bean initialization across `tools`, `approval`, and `agent`.
-- **Spring AI 2.0.3 Tool Calling & Ollama Cloud**:
+- **Spring AI 2.0.3 Tool Calling, Observations & Ollama Cloud**:
   - `OllamaApi` uses `OllamaApi.builder()` and has no built-in API key property; isolating `Authorization: Bearer <key>` on a dedicated `OllamaApi` bean supports both Ollama Cloud and local Ollama without leaking keys onto shared HTTP clients.
   - Use `ToolCallingChatOptions.builder()` (rather than plain `ChatOptions.builder()`) when building routed `ChatClient`s with tools; `ChatClientRequestSpec.toolCallbacks(...)` is deprecated in favor of `ToolCallingChatOptions.Builder.toolCallbacks(...)`. In tests mocking `ChatModel`, stub `chatModel.getOptions()` because `DefaultChatClientUtils` calls `.mutate()` on it.
-  - `ChatClient.builder(chatModel)` does not automatically apply Spring-managed `ToolExecutionExceptionProcessor` beans; pass a `DefaultToolCallingManager` built with the `ToolExecutionExceptionProcessor` into `ToolCallAdvisor.builder().toolCallingManager(...)` inside `ModelRoutingService` so `ApprovalRequiredException` and `LoopGuardException` abort the ReAct tool loop immediately.
+  - `ChatClient.builder(chatModel)` does not automatically apply Spring-managed `ToolExecutionExceptionProcessor` beans; pass a `DefaultToolCallingManager` built with the `ToolExecutionExceptionProcessor` into `ToolCallAdvisor.builder().toolCallingManager(...)` inside `ModelRoutingService` so `ApprovalRequiredException`, `LoopGuardException`, and `ConcurrentCoordinationException` abort the ReAct tool loop immediately.
+  - Micrometer `Observation` scopes inside Spring Security and Spring AI `ChatClient` swap SLF4J `MDC("traceId")` with observation span IDs during `call()`; keeping `CorrelationContextHolder`'s `ThreadLocal` authoritative ensures persisted `trace_id` columns on `ai_agent_runs`, `ai_audit_logs`, and `ai_usage_records` always match the client HTTP `X-Trace-Id`.
 
 ## 10. Last Updated Date
 
-- `2026-12-09`
+- `2026-12-10`

@@ -12,9 +12,15 @@ import com.bronx.ai.audit.AuditLogService;
 import com.bronx.ai.audit.AuditOutcome;
 import com.bronx.ai.common.exception.InvalidStateTransitionException;
 import com.bronx.ai.common.exception.ResourceNotFoundException;
+import com.bronx.ai.observability.CorrelationContext;
+import com.bronx.ai.observability.CorrelationContextHolder;
+import com.bronx.ai.reliability.lock.DistributedLockService;
+import com.bronx.ai.reliability.lock.TenantLockKey;
 import com.bronx.ai.security.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
@@ -31,8 +37,8 @@ import java.util.UUID;
 
 /**
  * Coordinates human-in-the-loop approval queue queries, authorization & separation-of-duties
- * enforcement (prohibiting self-approval), atomic approve/reject/cancel transitions,
- * overdue expiry sweeping, and verified agent run resumption.
+ * enforcement (prohibiting self-approval), atomic approve/reject/cancel transitions under
+ * distributed run locks, overdue expiry sweeping, and verified agent run resumption.
  */
 @Service
 public class ApprovalService {
@@ -46,6 +52,7 @@ public class ApprovalService {
     private final AuditLogService auditLogService;
     private final TransactionTemplate transactionTemplate;
     private final JsonMapper jsonMapper;
+    private final DistributedLockService distributedLockService;
 
     public ApprovalService(
             AiApprovalRepository approvalRepository,
@@ -55,12 +62,35 @@ public class ApprovalService {
             TransactionTemplate transactionTemplate,
             JsonMapper jsonMapper
     ) {
+        this(
+                approvalRepository,
+                agentStateMachine,
+                agentOrchestrator,
+                auditLogService,
+                transactionTemplate,
+                jsonMapper,
+                null);
+    }
+
+    @Autowired
+    public ApprovalService(
+            AiApprovalRepository approvalRepository,
+            AgentStateMachine agentStateMachine,
+            AgentOrchestrator agentOrchestrator,
+            AuditLogService auditLogService,
+            TransactionTemplate transactionTemplate,
+            JsonMapper jsonMapper,
+            ObjectProvider<DistributedLockService> distributedLockServiceProvider
+    ) {
         this.approvalRepository = Objects.requireNonNull(approvalRepository, "approvalRepository");
         this.agentStateMachine = Objects.requireNonNull(agentStateMachine, "agentStateMachine");
         this.agentOrchestrator = Objects.requireNonNull(agentOrchestrator, "agentOrchestrator");
         this.auditLogService = Objects.requireNonNull(auditLogService, "auditLogService");
         this.transactionTemplate = Objects.requireNonNull(transactionTemplate, "transactionTemplate");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.distributedLockService = distributedLockServiceProvider != null
+                ? distributedLockServiceProvider.getIfAvailable()
+                : null;
     }
 
     public record ApprovalDecisionResult(AiApproval approval, AiAgentRun run) {}
@@ -88,57 +118,68 @@ public class ApprovalService {
         Instant now = Instant.now();
         String cleanReason = normalizeReason(reason, "Approved by human reviewer");
 
-        AiApproval approved = transactionTemplate.execute(tx -> {
-            AiApproval target = approvalRepository.findByIdAndCompanyId(approvalId, companyId)
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Approval request not found: " + approvalId));
-            ensurePendingAndUnexpiredOrExpire(target, caller, now);
+        CorrelationContext previousCorrelation = CorrelationContextHolder.bindRun(
+                companyId, caller.userId(), preflight.getRunId(), null);
+        try (DistributedLockService.LockLease ignoredLock = acquireRunLockIfAvailable(
+                companyId,
+                preflight.getRunId(),
+                "Approval decision is already in progress for run " + preflight.getRunId())) {
 
-            target.approve(caller.userId(), cleanReason, now);
-            AiApproval saved = approvalRepository.saveAndFlush(target);
+            AiApproval approved = transactionTemplate.execute(tx -> {
+                AiApproval target = approvalRepository.findByIdAndCompanyId(approvalId, companyId)
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Approval request not found: " + approvalId));
+                ensurePendingAndUnexpiredOrExpire(target, caller, now);
 
-            agentStateMachine.transition(
-                    saved.getRunId(),
+                target.approve(caller.userId(), cleanReason, now);
+                AiApproval saved = approvalRepository.saveAndFlush(target);
+
+                agentStateMachine.transitionExpected(
+                        saved.getRunId(),
+                        companyId,
+                        AgentRunState.WAITING_APPROVAL,
+                        AgentRunState.EXECUTING,
+                        null,
+                        null,
+                        null,
+                        null);
+                return saved;
+            });
+
+            if (approved == null) {
+                throw new IllegalStateException("Failed to commit approval decision");
+            }
+
+            auditLogService.recordEvent(
                     companyId,
-                    AgentRunState.EXECUTING,
-                    null,
-                    null,
-                    null,
-                    null);
-            return saved;
-        });
+                    caller.userId(),
+                    approved.getRunId(),
+                    "APPROVAL_APPROVED",
+                    "ai_approval",
+                    approved.getId().toString(),
+                    AuditOutcome.SUCCESS,
+                    caller.clientIp(),
+                    Map.of(
+                            "actionType", approved.getActionType(),
+                            "requestedBy", approved.getRequestedBy(),
+                            "decidedBy", caller.userId()));
 
-        if (approved == null) {
-            throw new IllegalStateException("Failed to commit approval decision");
+            ApprovalProposal proposal = parseProposal(approved.getProposedPayload());
+            String methodPayloadJson = proposal.methodCallPayload() != null
+                    ? proposal.methodCallPayload().toString()
+                    : "{}";
+
+            AiAgentRun resumedRun = agentOrchestrator.resumeApprovedRun(
+                    approved.getRunId(),
+                    companyId,
+                    approved.getId(),
+                    proposal.toolName(),
+                    methodPayloadJson);
+
+            return new ApprovalDecisionResult(approved, resumedRun);
+        } finally {
+            CorrelationContextHolder.restore(previousCorrelation);
         }
-
-        auditLogService.recordEvent(
-                companyId,
-                caller.userId(),
-                approved.getRunId(),
-                "APPROVAL_APPROVED",
-                "ai_approval",
-                approved.getId().toString(),
-                AuditOutcome.SUCCESS,
-                caller.clientIp(),
-                Map.of(
-                        "actionType", approved.getActionType(),
-                        "requestedBy", approved.getRequestedBy(),
-                        "decidedBy", caller.userId()));
-
-        ApprovalProposal proposal = parseProposal(approved.getProposedPayload());
-        String methodPayloadJson = proposal.methodCallPayload() != null
-                ? proposal.methodCallPayload().toString()
-                : "{}";
-
-        AiAgentRun resumedRun = agentOrchestrator.resumeApprovedRun(
-                approved.getRunId(),
-                companyId,
-                approved.getId(),
-                proposal.toolName(),
-                methodPayloadJson);
-
-        return new ApprovalDecisionResult(approved, resumedRun);
     }
 
     public ApprovalDecisionResult reject(UUID approvalId, TenantContext caller, String reason) {
@@ -149,45 +190,56 @@ public class ApprovalService {
         Instant now = Instant.now();
         String cleanReason = normalizeReason(reason, "Rejected by human reviewer");
 
-        ApprovalDecisionResult result = transactionTemplate.execute(tx -> {
-            AiApproval target = approvalRepository.findByIdAndCompanyId(approvalId, companyId)
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Approval request not found: " + approvalId));
-            ensurePendingAndUnexpiredOrExpire(target, caller, now);
-
-            target.reject(caller.userId(), cleanReason, now);
-            AiApproval saved = approvalRepository.saveAndFlush(target);
-
-            AiAgentRun failedRun = agentStateMachine.transition(
-                    saved.getRunId(),
-                    companyId,
-                    AgentRunState.FAILED,
-                    null,
-                    AgentVerificationStatus.FAILED,
-                    null,
-                    "Escalated action rejected by human reviewer: " + cleanReason);
-            return new ApprovalDecisionResult(saved, failedRun);
-        });
-
-        if (result == null) {
-            throw new IllegalStateException("Failed to persist rejection");
-        }
-
-        auditLogService.recordEvent(
+        CorrelationContext previousCorrelation = CorrelationContextHolder.bindRun(
+                companyId, caller.userId(), preflight.getRunId(), null);
+        try (DistributedLockService.LockLease ignoredLock = acquireRunLockIfAvailable(
                 companyId,
-                caller.userId(),
-                result.approval().getRunId(),
-                "APPROVAL_REJECTED",
-                "ai_approval",
-                result.approval().getId().toString(),
-                AuditOutcome.DENIED,
-                caller.clientIp(),
-                Map.of(
-                        "actionType", result.approval().getActionType(),
-                        "requestedBy", result.approval().getRequestedBy(),
-                        "decidedBy", caller.userId()));
+                preflight.getRunId(),
+                "Approval decision is already in progress for run " + preflight.getRunId())) {
 
-        return result;
+            ApprovalDecisionResult result = transactionTemplate.execute(tx -> {
+                AiApproval target = approvalRepository.findByIdAndCompanyId(approvalId, companyId)
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Approval request not found: " + approvalId));
+                ensurePendingAndUnexpiredOrExpire(target, caller, now);
+
+                target.reject(caller.userId(), cleanReason, now);
+                AiApproval saved = approvalRepository.saveAndFlush(target);
+
+                AiAgentRun failedRun = agentStateMachine.transitionExpected(
+                        saved.getRunId(),
+                        companyId,
+                        AgentRunState.WAITING_APPROVAL,
+                        AgentRunState.FAILED,
+                        null,
+                        AgentVerificationStatus.FAILED,
+                        null,
+                        "Escalated action rejected by human reviewer: " + cleanReason);
+                return new ApprovalDecisionResult(saved, failedRun);
+            });
+
+            if (result == null) {
+                throw new IllegalStateException("Failed to persist rejection");
+            }
+
+            auditLogService.recordEvent(
+                    companyId,
+                    caller.userId(),
+                    result.approval().getRunId(),
+                    "APPROVAL_REJECTED",
+                    "ai_approval",
+                    result.approval().getId().toString(),
+                    AuditOutcome.DENIED,
+                    caller.clientIp(),
+                    Map.of(
+                            "actionType", result.approval().getActionType(),
+                            "requestedBy", result.approval().getRequestedBy(),
+                            "decidedBy", caller.userId()));
+
+            return result;
+        } finally {
+            CorrelationContextHolder.restore(previousCorrelation);
+        }
     }
 
     public ApprovalDecisionResult cancel(UUID approvalId, TenantContext caller, String reason) {
@@ -213,42 +265,64 @@ public class ApprovalService {
         Instant now = Instant.now();
         String cleanReason = normalizeReason(reason, "Cancelled prior to approval");
 
-        ApprovalDecisionResult result = transactionTemplate.execute(tx -> {
-            AiApproval target = approvalRepository.findByIdAndCompanyId(approvalId, companyId)
-                    .orElseThrow(() -> new ResourceNotFoundException(
-                            "Approval request not found: " + approvalId));
-            ensurePendingAndUnexpiredOrExpire(target, caller, now);
-
-            target.cancel(caller.userId(), cleanReason, now);
-            AiApproval saved = approvalRepository.saveAndFlush(target);
-
-            AiAgentRun cancelledRun = agentStateMachine.transition(
-                    saved.getRunId(),
-                    companyId,
-                    AgentRunState.FAILED,
-                    null,
-                    AgentVerificationStatus.NOT_REQUIRED,
-                    null,
-                    "Escalated action cancelled: " + cleanReason);
-            return new ApprovalDecisionResult(saved, cancelledRun);
-        });
-
-        if (result == null) {
-            throw new IllegalStateException("Failed to persist cancellation");
-        }
-
-        auditLogService.recordEvent(
+        CorrelationContext previousCorrelation = CorrelationContextHolder.bindRun(
+                companyId, caller.userId(), preflight.getRunId(), null);
+        try (DistributedLockService.LockLease ignoredLock = acquireRunLockIfAvailable(
                 companyId,
-                caller.userId(),
-                result.approval().getRunId(),
-                "APPROVAL_CANCELLED",
-                "ai_approval",
-                result.approval().getId().toString(),
-                AuditOutcome.DENIED,
-                caller.clientIp(),
-                Map.of("actionType", result.approval().getActionType()));
+                preflight.getRunId(),
+                "Approval decision is already in progress for run " + preflight.getRunId())) {
 
-        return result;
+            ApprovalDecisionResult result = transactionTemplate.execute(tx -> {
+                AiApproval target = approvalRepository.findByIdAndCompanyId(approvalId, companyId)
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Approval request not found: " + approvalId));
+                ensurePendingAndUnexpiredOrExpire(target, caller, now);
+
+                target.cancel(caller.userId(), cleanReason, now);
+                AiApproval saved = approvalRepository.saveAndFlush(target);
+
+                AiAgentRun cancelledRun = agentStateMachine.transitionExpected(
+                        saved.getRunId(),
+                        companyId,
+                        AgentRunState.WAITING_APPROVAL,
+                        AgentRunState.FAILED,
+                        null,
+                        AgentVerificationStatus.NOT_REQUIRED,
+                        null,
+                        "Escalated action cancelled: " + cleanReason);
+                return new ApprovalDecisionResult(saved, cancelledRun);
+            });
+
+            if (result == null) {
+                throw new IllegalStateException("Failed to persist cancellation");
+            }
+
+            auditLogService.recordEvent(
+                    companyId,
+                    caller.userId(),
+                    result.approval().getRunId(),
+                    "APPROVAL_CANCELLED",
+                    "ai_approval",
+                    result.approval().getId().toString(),
+                    AuditOutcome.DENIED,
+                    caller.clientIp(),
+                    Map.of("actionType", result.approval().getActionType()));
+
+            return result;
+        } finally {
+            CorrelationContextHolder.restore(previousCorrelation);
+        }
+    }
+
+    private DistributedLockService.LockLease acquireRunLockIfAvailable(
+            long companyId, UUID runId, String conflictMessage) {
+        if (distributedLockService == null) {
+            return null;
+        }
+        return distributedLockService.acquireOrThrow(
+                TenantLockKey.runLock(companyId, runId),
+                distributedLockService.properties().runLockTtlMs(),
+                conflictMessage);
     }
 
     public int expireOverdueApprovals() {

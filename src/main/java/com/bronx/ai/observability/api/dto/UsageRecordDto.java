@@ -18,7 +18,39 @@ public record UsageRecordDto(
         int totalTokens,
         BigDecimal estimatedCostUsd,
         Integer latencyMs,
-        Instant createdAt) {
+        Instant createdAt,
+        String traceId) {
+
+    public UsageRecordDto(
+            UUID id,
+            long companyId,
+            Long userId,
+            UUID runId,
+            String provider,
+            String modelName,
+            String operationType,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens,
+            BigDecimal estimatedCostUsd,
+            Integer latencyMs,
+            Instant createdAt) {
+        this(
+                id,
+                companyId,
+                userId,
+                runId,
+                provider,
+                modelName,
+                operationType,
+                promptTokens,
+                completionTokens,
+                totalTokens,
+                estimatedCostUsd,
+                latencyMs,
+                createdAt,
+                null);
+    }
 
     public static UsageRecordDto fromEntity(AiUsageRecord entity) {
         return new UsageRecordDto(
@@ -34,6 +66,7 @@ public record UsageRecordDto(
                 entity.getTotalTokens(),
                 entity.getEstimatedCostUsd(),
                 entity.getLatencyMs(),
-                entity.getCreatedAt());
+                entity.getCreatedAt(),
+                entity.getTraceId());
     }
 }

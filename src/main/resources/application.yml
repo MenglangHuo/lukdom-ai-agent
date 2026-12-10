@@ -131,12 +131,19 @@ bronx:
     agent:
       max-tool-iterations: ${AGENT_MAX_TOOL_ITERATIONS:6}
       recovery-stale-seconds: ${AGENT_RECOVERY_STALE_SECONDS:120}
+      recovery-sweep-ms: ${AGENT_RECOVERY_SWEEP_MS:60000}
       include-rag-by-default: ${AGENT_INCLUDE_RAG_BY_DEFAULT:true}
     guard:
       max-tool-calls-per-run: ${GUARD_MAX_TOOL_CALLS_PER_RUN:12}
       max-duplicate-calls: ${GUARD_MAX_DUPLICATE_CALLS:2}
       max-token-budget-per-run: ${GUARD_MAX_TOKEN_BUDGET_PER_RUN:32000}
       max-run-duration-seconds: ${GUARD_MAX_RUN_DURATION_SECONDS:45}
+    lock:
+      enabled: ${LOCK_ENABLED:true}
+      run-lock-ttl-ms: ${LOCK_RUN_TTL_MS:60000}
+      resource-lock-ttl-ms: ${LOCK_RESOURCE_TTL_MS:15000}
+      idempotency-lock-ttl-ms: ${LOCK_IDEMPOTENCY_TTL_MS:15000}
+      local-fallback-enabled: ${LOCK_LOCAL_FALLBACK_ENABLED:true}
     memory:
       max-history-messages: ${MEMORY_MAX_HISTORY_MESSAGES:10}
       summary-trigger-messages: ${MEMORY_SUMMARY_TRIGGER_MESSAGES:16}
@@ -150,6 +157,10 @@ bronx:
       require-approval-for-financial-mutations: ${APPROVAL_FINANCIAL_MUTATIONS:true}
       min-confidence-score: ${APPROVAL_MIN_CONFIDENCE_SCORE:0.70}
       expiration-sweep-ms: ${APPROVAL_EXPIRATION_SWEEP_MS:60000}
+    evaluation:
+      default-dataset: ${EVALUATION_DEFAULT_DATASET:failure-modes-v1}
+      pass-threshold: ${EVALUATION_PASS_THRESHOLD:0.85}
+      max-cases-per-run: ${EVALUATION_MAX_CASES_PER_RUN:100}
 
 logging:
   level:

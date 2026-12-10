@@ -5,6 +5,11 @@ import com.bronx.ai.agent.domain.AgentStepType;
 import com.bronx.ai.agent.domain.AgentVerificationStatus;
 import com.bronx.ai.agent.domain.AiAgentRun;
 import com.bronx.ai.agent.domain.AiAgentStep;
+import com.bronx.ai.agent.planner.AgentIntent;
+import com.bronx.ai.agent.planner.AgentPlan;
+import com.bronx.ai.agent.planner.AllowedToolPolicy;
+import com.bronx.ai.agent.planner.IntentClassifier;
+import com.bronx.ai.agent.planner.PlanValidator;
 import com.bronx.ai.agent.state.AgentRunContext;
 import com.bronx.ai.agent.state.AgentRunContextHolder;
 import com.bronx.ai.agent.state.AgentStateMachine;
@@ -13,20 +18,18 @@ import com.bronx.ai.agent.verification.StructuredOutputValidator;
 import com.bronx.ai.agent.verification.VerificationService;
 import com.bronx.ai.audit.AuditLogService;
 import com.bronx.ai.audit.AuditOutcome;
+import com.bronx.ai.common.exception.ConcurrentCoordinationException;
+import com.bronx.ai.common.exception.InvalidStateTransitionException;
 import com.bronx.ai.context.ContextBuilder;
 import com.bronx.ai.context.ContextPolicy;
 import com.bronx.ai.conversation.domain.AiConversation;
 import com.bronx.ai.conversation.domain.ConversationStatus;
 import com.bronx.ai.conversation.service.ConversationService;
-import com.bronx.ai.common.exception.InvalidStateTransitionException;
 import com.bronx.ai.memory.service.MemoryService;
+import com.bronx.ai.observability.CorrelationContext;
+import com.bronx.ai.observability.CorrelationContextHolder;
 import com.bronx.ai.observability.UsageTrackingService;
 import com.bronx.ai.provider.ModelRoutingService;
-import com.bronx.ai.agent.planner.AgentIntent;
-import com.bronx.ai.agent.planner.AgentPlan;
-import com.bronx.ai.agent.planner.AllowedToolPolicy;
-import com.bronx.ai.agent.planner.IntentClassifier;
-import com.bronx.ai.agent.planner.PlanValidator;
 import com.bronx.ai.rag.config.RagProperties;
 import com.bronx.ai.rag.retrieval.DocumentRetrievalService;
 import com.bronx.ai.rag.retrieval.RetrievedChunk;
@@ -35,6 +38,8 @@ import com.bronx.ai.reliability.guard.LoopGuardContextHolder;
 import com.bronx.ai.reliability.guard.LoopGuardException;
 import com.bronx.ai.reliability.guard.ScopeContextHolder;
 import com.bronx.ai.reliability.guard.ScopePolicyContext;
+import com.bronx.ai.reliability.lock.DistributedLockService;
+import com.bronx.ai.reliability.lock.TenantLockKey;
 import com.bronx.ai.security.TenantContext;
 import com.bronx.ai.security.TenantContextHolder;
 import com.bronx.ai.tools.ToolRegistry;
@@ -49,6 +54,8 @@ import org.springframework.ai.chat.metadata.ChatResponseMetadata;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -66,7 +73,9 @@ import java.util.UUID;
  * Durable, checkpointed Spring AI orchestrator executing the lifecycle:
  * {@code NEW -> PLANNING -> EXECUTING -> VERIFYING -> COMPLETED | FAILED}
  * with Project 04 memory/history, Project 05 read-after-write verification,
- * Project 06 audit logging, Project 07 execution/token loop guards, and Project 08 scope drift controls.
+ * Project 06 audit logging, Project 07 execution/token loop guards,
+ * Project 08 scope drift controls, Project 09 HITL approvals, and Project 10
+ * distributed lock fencing + trace correlation.
  */
 @Service
 public class AgentOrchestrator {
@@ -93,6 +102,7 @@ public class AgentOrchestrator {
     private final RagProperties ragProperties;
     private final AgentProperties agentProperties;
     private final JsonMapper jsonMapper;
+    private final DistributedLockService distributedLockService;
 
     public AgentOrchestrator(
             AgentStateMachine stateMachine,
@@ -116,6 +126,54 @@ public class AgentOrchestrator {
             AgentProperties agentProperties,
             JsonMapper jsonMapper
     ) {
+        this(
+                stateMachine,
+                checkpointService,
+                retrievalService,
+                contextBuilder,
+                conversationService,
+                memoryService,
+                modelRoutingService,
+                toolRegistry,
+                intentClassifier,
+                allowedToolPolicy,
+                planValidator,
+                toolExecutionRepository,
+                verificationService,
+                structuredOutputValidator,
+                auditLogService,
+                executionLoopGuard,
+                usageTrackingService,
+                ragProperties,
+                agentProperties,
+                jsonMapper,
+                null);
+    }
+
+    @Autowired
+    public AgentOrchestrator(
+            AgentStateMachine stateMachine,
+            StepCheckpointService checkpointService,
+            DocumentRetrievalService retrievalService,
+            ContextBuilder contextBuilder,
+            ConversationService conversationService,
+            MemoryService memoryService,
+            ModelRoutingService modelRoutingService,
+            ToolRegistry toolRegistry,
+            IntentClassifier intentClassifier,
+            AllowedToolPolicy allowedToolPolicy,
+            PlanValidator planValidator,
+            AiToolExecutionRepository toolExecutionRepository,
+            VerificationService verificationService,
+            StructuredOutputValidator structuredOutputValidator,
+            AuditLogService auditLogService,
+            ExecutionLoopGuard executionLoopGuard,
+            UsageTrackingService usageTrackingService,
+            RagProperties ragProperties,
+            AgentProperties agentProperties,
+            JsonMapper jsonMapper,
+            ObjectProvider<DistributedLockService> distributedLockServiceProvider
+    ) {
         this.stateMachine = stateMachine;
         this.checkpointService = checkpointService;
         this.retrievalService = retrievalService;
@@ -136,6 +194,9 @@ public class AgentOrchestrator {
         this.ragProperties = ragProperties;
         this.agentProperties = agentProperties;
         this.jsonMapper = jsonMapper;
+        this.distributedLockService = distributedLockServiceProvider != null
+                ? distributedLockServiceProvider.getIfAvailable()
+                : null;
     }
 
     public record SubmitCommand(
@@ -263,35 +324,51 @@ public class AgentOrchestrator {
                 command.confirmScopeChange());
         String requestJson = toJson(requestSnapshot);
 
-        AgentStateMachine.RunCreationOutcome outcome = stateMachine.findOrCreateRun(
-                command.companyId(),
-                command.userId(),
-                command.conversationId(),
-                command.idempotencyKey(),
-                requestJson,
-                payloadHash
-        );
+        AgentStateMachine.RunCreationOutcome outcome;
+        DistributedLockService.LockLease preAcquiredRunLock = null;
+        try (DistributedLockService.LockLease ignoredIdemLock = acquireIdempotencyLockIfPresent(
+                command.companyId(), command.idempotencyKey())) {
+            outcome = stateMachine.findOrCreateRun(
+                    command.companyId(),
+                    command.userId(),
+                    command.conversationId(),
+                    command.idempotencyKey(),
+                    requestJson,
+                    payloadHash
+            );
+
+            AiAgentRun candidateRun = outcome.run();
+            if (outcome.existingIdempotentReplay()
+                    && (candidateRun.getState().isTerminal()
+                    || candidateRun.getState() == AgentRunState.WAITING_APPROVAL)) {
+                log.atInfo()
+                        .addKeyValue("companyId", command.companyId())
+                        .addKeyValue("runId", candidateRun.getId())
+                        .addKeyValue("state", candidateRun.getState())
+                        .log("Returning run via idempotent replay");
+                return new OrchestrationResult(candidateRun, true);
+            }
+
+            preAcquiredRunLock = acquireRunLockIfAvailable(
+                    command.companyId(),
+                    candidateRun.getId(),
+                    "Agent run " + candidateRun.getId()
+                            + " is already executing concurrently; retry once in-flight work completes");
+        }
 
         AiAgentRun run = outcome.run();
-        if (outcome.existingIdempotentReplay() && run.getState().isTerminal()) {
-            log.atInfo()
-                    .addKeyValue("companyId", command.companyId())
-                    .addKeyValue("runId", run.getId())
-                    .addKeyValue("state", run.getState())
-                    .log("Returning terminal run via idempotent replay");
-            return new OrchestrationResult(run, true);
-        }
-
-        if (run.getConversationId() == null && command.createConversation()) {
-            UUID createdConvId = conversationService.resolveConversationForRun(
-                    command.companyId(), command.userId(), null, true, trimmedQuery);
-            if (createdConvId != null) {
-                run = stateMachine.attachConversation(run.getId(), command.companyId(), createdConvId);
+        try (DistributedLockService.LockLease ignoredOuterRunLock = preAcquiredRunLock) {
+            if (run.getConversationId() == null && command.createConversation()) {
+                UUID createdConvId = conversationService.resolveConversationForRun(
+                        command.companyId(), command.userId(), null, true, trimmedQuery);
+                if (createdConvId != null) {
+                    run = stateMachine.attachConversation(run.getId(), command.companyId(), createdConvId);
+                }
             }
-        }
 
-        AiAgentRun executed = executeFromCurrentState(run, requestSnapshot);
-        return new OrchestrationResult(executed, outcome.existingIdempotentReplay());
+            AiAgentRun executed = executeFromCurrentState(run, requestSnapshot);
+            return new OrchestrationResult(executed, outcome.existingIdempotentReplay());
+        }
     }
 
     public AiAgentRun resumeRun(AiAgentRun run) {
@@ -316,83 +393,103 @@ public class AgentOrchestrator {
         UUID conversationId = run.getConversationId();
         long userId = run.getUserId();
 
-        List<AgentRunContext.ReplayedEntry> priorSuccessfulTools = toolExecutionRepository
-                .findByCompanyIdAndRunIdOrderByCreatedAtAsc(companyId, runId)
-                .stream()
-                .filter(exec -> exec.getStatus() == AiToolExecution.ExecutionStatus.SUCCESS)
-                .map(exec -> new AgentRunContext.ReplayedEntry(
-                        exec.getId(),
-                        exec.getToolName(),
-                        exec.getRequestPayload(),
-                        exec.getResponsePayload()
-                ))
-                .toList();
+        CorrelationContext previousCorrelation = CorrelationContextHolder.bindRun(
+                companyId, userId, runId, conversationId);
+        try (DistributedLockService.LockLease ignoredRunLock = acquireRunLockIfAvailable(
+                companyId,
+                runId,
+                "Approved agent run " + runId + " is currently locked by another coordination worker")) {
 
-        AgentRunContextHolder.set(new AgentRunContext(runId, companyId, userId, priorSuccessfulTools, jsonMapper));
-        executionLoopGuard.openTracker(runId, companyId, agentProperties.maxToolIterations());
-        try {
-            ContextCheckpointSnapshot contextSnapshot = resolveOrExecuteContextStep(
-                    runId, companyId, userId, conversationId, requestSnapshot);
-            AgentPlan plan = resolveOrExecutePlanStep(runId, companyId, requestSnapshot, contextSnapshot);
-            ScopeContextHolder.set(new ScopePolicyContext(
-                    runId, companyId, plan.intent().name(), plan.allowedTools()));
+            List<AgentRunContext.ReplayedEntry> priorSuccessfulTools = toolExecutionRepository
+                    .findByCompanyIdAndRunIdOrderByCreatedAtAsc(companyId, runId)
+                    .stream()
+                    .filter(exec -> exec.getStatus() == AiToolExecution.ExecutionStatus.SUCCESS)
+                    .map(exec -> new AgentRunContext.ReplayedEntry(
+                            exec.getId(),
+                            exec.getToolName(),
+                            exec.getRequestPayload(),
+                            exec.getResponsePayload()
+                    ))
+                    .toList();
 
-            if (!plan.allowedTools().contains(toolName)) {
-                throw new InvalidStateTransitionException(
-                        "Approved tool '" + toolName + "' is outside planned scope " + plan.intent());
-            }
-
-            ToolCallback callback = toolRegistry.findCallback(toolName)
-                    .orElseThrow(() -> new IllegalStateException(
-                            "No registered ToolCallback found for approved action: " + toolName));
-
-            long startNanos = System.nanoTime();
-            AiAgentStep synthStep = checkpointService.startStep(
-                    runId,
-                    companyId,
-                    AgentStepType.LLM_SYNTHESIS,
-                    "{\"approvedAction\":\"" + toolName + "\",\"approvalId\":\"" + approvalId + "\"}");
+            AgentRunContextHolder.set(new AgentRunContext(runId, companyId, userId, priorSuccessfulTools, jsonMapper));
+            executionLoopGuard.openTracker(runId, companyId, agentProperties.maxToolIterations());
             try {
-                callback.call(methodCallPayloadJson);
-                SynthesisCheckpointSnapshot synthesisSnapshot = new SynthesisCheckpointSnapshot(
-                        "Human-approved CRM action '" + toolName + "' (approval=" + approvalId
-                                + ") executed and verified.",
-                        "hitl-approval",
-                        "verified-proposal",
-                        0,
-                        0);
-                checkpointService.completeStep(
-                        synthStep.getId(), companyId, toJson(synthesisSnapshot), elapsedMs(startNanos));
+                ContextCheckpointSnapshot contextSnapshot = resolveOrExecuteContextStep(
+                        runId, companyId, userId, conversationId, requestSnapshot);
+                AgentPlan plan = resolveOrExecutePlanStep(runId, companyId, requestSnapshot, contextSnapshot);
+                ScopeContextHolder.set(new ScopePolicyContext(
+                        runId, companyId, plan.intent().name(), plan.allowedTools()));
 
-                stateMachine.transition(
-                        runId, companyId, AgentRunState.VERIFYING, null, null, null, null);
-                return verifyAndCompleteRun(
+                if (!plan.allowedTools().contains(toolName)) {
+                    throw new InvalidStateTransitionException(
+                            "Approved tool '" + toolName + "' is outside planned scope " + plan.intent());
+                }
+
+                ToolCallback callback = toolRegistry.findCallback(toolName)
+                        .orElseThrow(() -> new IllegalStateException(
+                                "No registered ToolCallback found for approved action: " + toolName));
+
+                long startNanos = System.nanoTime();
+                AiAgentStep synthStep = checkpointService.startStep(
                         runId,
                         companyId,
-                        userId,
-                        conversationId,
-                        requestSnapshot,
-                        contextSnapshot,
-                        synthesisSnapshot,
-                        plan);
+                        AgentStepType.LLM_SYNTHESIS,
+                        "{\"approvedAction\":\"" + toolName + "\",\"approvalId\":\"" + approvalId + "\"}");
+                try {
+                    callback.call(methodCallPayloadJson);
+                    SynthesisCheckpointSnapshot synthesisSnapshot = new SynthesisCheckpointSnapshot(
+                            "Human-approved CRM action '" + toolName + "' (approval=" + approvalId
+                                    + ") executed and verified.",
+                            "hitl-approval",
+                            "verified-proposal",
+                            0,
+                            0);
+                    checkpointService.completeStep(
+                            synthStep.getId(), companyId, toJson(synthesisSnapshot), elapsedMs(startNanos));
+
+                    stateMachine.transitionExpected(
+                            runId, companyId, AgentRunState.EXECUTING, AgentRunState.VERIFYING,
+                            null, null, null, null);
+                    return verifyAndCompleteRun(
+                            runId,
+                            companyId,
+                            userId,
+                            conversationId,
+                            requestSnapshot,
+                            contextSnapshot,
+                            synthesisSnapshot,
+                            plan);
+                } catch (RuntimeException ex) {
+                    checkpointService.failStep(
+                            synthStep.getId(), companyId, ex.getMessage(), elapsedMs(startNanos));
+                    throw ex;
+                }
+            } catch (LoopGuardException loopEx) {
+                return handleLoopGuardTermination(runId, companyId, userId, loopEx);
+            } catch (ConcurrentCoordinationException coordEx) {
+                stateMachine.markFailedSafely(runId, companyId, coordEx.getMessage());
+                throw coordEx;
             } catch (RuntimeException ex) {
-                checkpointService.failStep(
-                        synthStep.getId(), companyId, ex.getMessage(), elapsedMs(startNanos));
+                LoopGuardException nestedLoop = findCause(ex, LoopGuardException.class);
+                if (nestedLoop != null) {
+                    return handleLoopGuardTermination(runId, companyId, userId, nestedLoop);
+                }
+                ConcurrentCoordinationException nestedCoord =
+                        findCause(ex, ConcurrentCoordinationException.class);
+                if (nestedCoord != null) {
+                    stateMachine.markFailedSafely(runId, companyId, nestedCoord.getMessage());
+                    throw nestedCoord;
+                }
+                stateMachine.markFailedSafely(runId, companyId, ex.getMessage());
                 throw ex;
+            } finally {
+                ScopeContextHolder.clear();
+                LoopGuardContextHolder.clear();
+                AgentRunContextHolder.clear();
             }
-        } catch (LoopGuardException loopEx) {
-            return handleLoopGuardTermination(runId, companyId, userId, loopEx);
-        } catch (RuntimeException ex) {
-            LoopGuardException nestedLoop = findCause(ex, LoopGuardException.class);
-            if (nestedLoop != null) {
-                return handleLoopGuardTermination(runId, companyId, userId, nestedLoop);
-            }
-            stateMachine.markFailedSafely(runId, companyId, ex.getMessage());
-            throw ex;
         } finally {
-            ScopeContextHolder.clear();
-            LoopGuardContextHolder.clear();
-            AgentRunContextHolder.clear();
+            CorrelationContextHolder.restore(previousCorrelation);
         }
     }
 
@@ -402,90 +499,138 @@ public class AgentOrchestrator {
         long userId = initialRun.getUserId();
         UUID conversationId = initialRun.getConversationId();
 
-        List<AgentRunContext.ReplayedEntry> priorSuccessfulTools = toolExecutionRepository
-                .findByCompanyIdAndRunIdOrderByCreatedAtAsc(companyId, runId)
-                .stream()
-                .filter(exec -> exec.getStatus() == AiToolExecution.ExecutionStatus.SUCCESS)
-                .map(exec -> new AgentRunContext.ReplayedEntry(
-                        exec.getId(),
-                        exec.getToolName(),
-                        exec.getRequestPayload(),
-                        exec.getResponsePayload()
-                ))
-                .toList();
+        CorrelationContext previousCorrelation = CorrelationContextHolder.bindRun(
+                companyId, userId, runId, conversationId);
+        try (DistributedLockService.LockLease ignoredRunLock = acquireRunLockIfAvailable(
+                companyId,
+                runId,
+                "Agent run " + runId + " is currently locked by another worker")) {
 
-        AgentRunContextHolder.set(new AgentRunContext(runId, companyId, userId, priorSuccessfulTools, jsonMapper));
-        executionLoopGuard.openTracker(runId, companyId, agentProperties.maxToolIterations());
-        ContextCheckpointSnapshot contextSnapshot = null;
-        try {
-            AiAgentRun current = initialRun;
-
-            if (current.getState() == AgentRunState.NEW) {
-                current = stateMachine.transition(
-                        runId, companyId, AgentRunState.PLANNING, null, null, null, null);
+            AiAgentRun current = stateMachine.getRunForCompany(runId, companyId);
+            if (current.getState().isTerminal() || current.getState() == AgentRunState.WAITING_APPROVAL) {
+                return current;
             }
 
-            contextSnapshot = resolveOrExecuteContextStep(
-                    runId, companyId, userId, conversationId, requestSnapshot);
+            List<AgentRunContext.ReplayedEntry> priorSuccessfulTools = toolExecutionRepository
+                    .findByCompanyIdAndRunIdOrderByCreatedAtAsc(companyId, runId)
+                    .stream()
+                    .filter(exec -> exec.getStatus() == AiToolExecution.ExecutionStatus.SUCCESS)
+                    .map(exec -> new AgentRunContext.ReplayedEntry(
+                            exec.getId(),
+                            exec.getToolName(),
+                            exec.getRequestPayload(),
+                            exec.getResponsePayload()
+                    ))
+                    .toList();
 
-            AgentPlan plan = resolveOrExecutePlanStep(runId, companyId, requestSnapshot, contextSnapshot);
-            ScopeContextHolder.set(new ScopePolicyContext(
-                    runId, companyId, plan.intent().name(), plan.allowedTools()));
-
-            if (current.getState() == AgentRunState.PLANNING) {
-                current = stateMachine.transition(
-                        runId,
-                        companyId,
-                        AgentRunState.EXECUTING,
-                        plan.intent().name(),
-                        null,
-                        null,
-                        null
-                );
-            }
-
-            SynthesisCheckpointSnapshot synthesisSnapshot = null;
-            if (current.getState() == AgentRunState.EXECUTING) {
-                if (plan.confirmationRequired()) {
-                    synthesisSnapshot = recordScopeConfirmationEscalation(runId, companyId, userId, plan);
-                } else {
-                    synthesisSnapshot = resolveOrExecuteLlmStep(
-                            runId, companyId, userId, conversationId, contextSnapshot, plan);
+            AgentRunContextHolder.set(new AgentRunContext(runId, companyId, userId, priorSuccessfulTools, jsonMapper));
+            executionLoopGuard.openTracker(runId, companyId, agentProperties.maxToolIterations());
+            ContextCheckpointSnapshot contextSnapshot = null;
+            try {
+                if (current.getState() == AgentRunState.NEW) {
+                    current = stateMachine.transitionExpected(
+                            runId, companyId, AgentRunState.NEW, AgentRunState.PLANNING,
+                            null, null, null, null);
                 }
-                current = stateMachine.transition(
-                        runId, companyId, AgentRunState.VERIFYING, null, null, null, null);
-            }
 
-            if (current.getState() == AgentRunState.VERIFYING) {
-                if (synthesisSnapshot == null) {
-                    synthesisSnapshot = loadCompletedSynthesisSnapshot(runId, companyId);
+                contextSnapshot = resolveOrExecuteContextStep(
+                        runId, companyId, userId, conversationId, requestSnapshot);
+
+                AgentPlan plan = resolveOrExecutePlanStep(runId, companyId, requestSnapshot, contextSnapshot);
+                ScopeContextHolder.set(new ScopePolicyContext(
+                        runId, companyId, plan.intent().name(), plan.allowedTools()));
+
+                if (current.getState() == AgentRunState.PLANNING) {
+                    current = stateMachine.transitionExpected(
+                            runId,
+                            companyId,
+                            AgentRunState.PLANNING,
+                            AgentRunState.EXECUTING,
+                            plan.intent().name(),
+                            null,
+                            null,
+                            null
+                    );
                 }
-                current = verifyAndCompleteRun(
-                        runId, companyId, userId, conversationId,
-                        requestSnapshot, contextSnapshot, synthesisSnapshot, plan);
-            }
 
-            return current;
-        } catch (ApprovalRequiredException approvalEx) {
-            return handleApprovalEscalation(runId, companyId, contextSnapshot, approvalEx);
-        } catch (LoopGuardException loopEx) {
-            return handleLoopGuardTermination(runId, companyId, userId, loopEx);
-        } catch (RuntimeException ex) {
-            ApprovalRequiredException nestedApproval = findCause(ex, ApprovalRequiredException.class);
-            if (nestedApproval != null) {
-                return handleApprovalEscalation(runId, companyId, contextSnapshot, nestedApproval);
+                SynthesisCheckpointSnapshot synthesisSnapshot = null;
+                if (current.getState() == AgentRunState.EXECUTING) {
+                    if (plan.confirmationRequired()) {
+                        synthesisSnapshot = recordScopeConfirmationEscalation(runId, companyId, userId, plan);
+                    } else {
+                        synthesisSnapshot = resolveOrExecuteLlmStep(
+                                runId, companyId, userId, conversationId, contextSnapshot, plan);
+                    }
+                    current = stateMachine.transitionExpected(
+                            runId, companyId, AgentRunState.EXECUTING, AgentRunState.VERIFYING,
+                            null, null, null, null);
+                }
+
+                if (current.getState() == AgentRunState.VERIFYING) {
+                    if (synthesisSnapshot == null) {
+                        synthesisSnapshot = loadCompletedSynthesisSnapshot(runId, companyId);
+                    }
+                    current = verifyAndCompleteRun(
+                            runId, companyId, userId, conversationId,
+                            requestSnapshot, contextSnapshot, synthesisSnapshot, plan);
+                }
+
+                return current;
+            } catch (ApprovalRequiredException approvalEx) {
+                return handleApprovalEscalation(runId, companyId, contextSnapshot, approvalEx);
+            } catch (LoopGuardException loopEx) {
+                return handleLoopGuardTermination(runId, companyId, userId, loopEx);
+            } catch (ConcurrentCoordinationException coordEx) {
+                stateMachine.markFailedSafely(runId, companyId, coordEx.getMessage());
+                throw coordEx;
+            } catch (RuntimeException ex) {
+                ApprovalRequiredException nestedApproval = findCause(ex, ApprovalRequiredException.class);
+                if (nestedApproval != null) {
+                    return handleApprovalEscalation(runId, companyId, contextSnapshot, nestedApproval);
+                }
+                LoopGuardException nestedLoop = findCause(ex, LoopGuardException.class);
+                if (nestedLoop != null) {
+                    return handleLoopGuardTermination(runId, companyId, userId, nestedLoop);
+                }
+                ConcurrentCoordinationException nestedCoord =
+                        findCause(ex, ConcurrentCoordinationException.class);
+                if (nestedCoord != null) {
+                    stateMachine.markFailedSafely(runId, companyId, nestedCoord.getMessage());
+                    throw nestedCoord;
+                }
+                stateMachine.markFailedSafely(runId, companyId, ex.getMessage());
+                throw ex;
+            } finally {
+                ScopeContextHolder.clear();
+                LoopGuardContextHolder.clear();
+                AgentRunContextHolder.clear();
             }
-            LoopGuardException nestedLoop = findCause(ex, LoopGuardException.class);
-            if (nestedLoop != null) {
-                return handleLoopGuardTermination(runId, companyId, userId, nestedLoop);
-            }
-            stateMachine.markFailedSafely(runId, companyId, ex.getMessage());
-            throw ex;
         } finally {
-            ScopeContextHolder.clear();
-            LoopGuardContextHolder.clear();
-            AgentRunContextHolder.clear();
+            CorrelationContextHolder.restore(previousCorrelation);
         }
+    }
+
+    private DistributedLockService.LockLease acquireIdempotencyLockIfPresent(
+            long companyId, String idempotencyKey) {
+        if (distributedLockService == null || idempotencyKey == null || idempotencyKey.isBlank()) {
+            return null;
+        }
+        return distributedLockService.acquireOrThrow(
+                TenantLockKey.idempotencyLock(companyId, idempotencyKey),
+                distributedLockService.properties().idempotencyLockTtlMs(),
+                "Concurrent duplicate submission detected for Idempotency-Key '"
+                        + idempotencyKey.strip() + "'; retry once active request finishes");
+    }
+
+    private DistributedLockService.LockLease acquireRunLockIfAvailable(
+            long companyId, UUID runId, String conflictMessage) {
+        if (distributedLockService == null) {
+            return null;
+        }
+        return distributedLockService.acquireOrThrow(
+                TenantLockKey.runLock(companyId, runId),
+                distributedLockService.properties().runLockTtlMs(),
+                conflictMessage);
     }
 
     private AiAgentRun handleApprovalEscalation(

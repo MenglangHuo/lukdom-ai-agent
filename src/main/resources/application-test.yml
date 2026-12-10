@@ -21,6 +21,14 @@ bronx:
         api-key: ""
         chat-model: test-chat-model
         embedding-model: nomic-embed-text
+    agent:
+      recovery-sweep-ms: 600000
+    lock:
+      enabled: true
+      run-lock-ttl-ms: 60000
+      resource-lock-ttl-ms: 15000
+      idempotency-lock-ttl-ms: 15000
+      local-fallback-enabled: true
     approval:
       enabled: true
       default-ttl-minutes: 60
@@ -29,6 +37,10 @@ bronx:
       require-approval-for-financial-mutations: true
       min-confidence-score: 0.70
       expiration-sweep-ms: 600000
+    evaluation:
+      default-dataset: failure-modes-v1
+      pass-threshold: 0.85
+      max-cases-per-run: 100
 
 logging:
   level:

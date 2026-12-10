@@ -59,22 +59,26 @@ public class UsageTrackingService {
                         : truncate(operationType, 40);
         BigDecimal estimatedCost = estimateCostUsd(safeProvider, safePrompt, safeCompletion);
 
+        String traceId = CorrelationContextHolder.currentTraceIdOrNull();
+        String safeTraceId = traceId != null ? truncate(traceId, 64) : null;
         try {
             transactionTemplate.executeWithoutResult(
-                    status ->
-                            usageRepository.save(
-                                    new AiUsageRecord(
-                                            companyId,
-                                            userId,
-                                            runId,
-                                            safeProvider,
-                                            safeModel,
-                                            safeOperation,
-                                            safePrompt,
-                                            safeCompletion,
-                                            safeTotal,
-                                            estimatedCost,
-                                            latencyMs)));
+                    status -> {
+                        AiUsageRecord record = new AiUsageRecord(
+                                companyId,
+                                userId,
+                                runId,
+                                safeProvider,
+                                safeModel,
+                                safeOperation,
+                                safePrompt,
+                                safeCompletion,
+                                safeTotal,
+                                estimatedCost,
+                                latencyMs);
+                        record.setTraceId(safeTraceId);
+                        usageRepository.save(record);
+                    });
         } catch (RuntimeException ex) {
             log.atWarn()
                     .addKeyValue("companyId", companyId)

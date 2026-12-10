@@ -101,6 +101,13 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `REVIEW` | `COMPLETED`
   - [x] Risk & confidence scoring (`RiskEscalationService`, `ApprovalProperties`), HITL pause-and-resume (`WAITING_APPROVAL` + `202 Accepted` + `resumeApprovedRun`), approval workflow (`ai_approvals`, `/api/v1/approvals`), expiration sweeper (`ApprovalExpirationJob`), rejection/cancellation, and DB + service no-self-approval (`V4__approval_separation_of_duties.sql` + `ApprovalService`).
 
 ### P10-00: Project 10 — Coordination Failure
-- **Status**: `TODO`
+- **Status**: `COMPLETED` (`108/108` tests passing; `DistributedLockServiceTest`, `TraceCorrelationFilterTest`, `AgentStateMachineConcurrencyTest`, `CoordinationFailureIntegrationTest`)
 - **Acceptance Criteria**:
-  - [ ] Orchestrator shared state, task ownership & concurrency locks, duplicate action prevention, trace propagation.
+  - [x] Orchestrator shared state + expected-state CAS guards (`AgentStateMachine`), tenant-scoped Redis distributed locks + Lua compare-and-delete (`DistributedLockService`, `TenantLockKey`, `ResourceLockKeyResolver`), duplicate idempotency/approval/entity lock fencing (`409 Conflict` + `COORDINATION_LOCK_CONFLICT` audit), scheduled `StaleRunRecoveryJob`, and end-to-end `V5` `traceId` / MDC propagation (`TraceCorrelationFilter`, `CorrelationContextHolder`, `logback-spring.xml`).
+
+### EVAL-01: Cross-Cutting Track 4 — Automated AI Evaluation Harness
+- **Status**: `COMPLETED` (`116/116` tests passing; `EvaluationDatasetLoaderTest`, `EvaluationRunnerServiceTest`, `EvaluationIntegrationTest`)
+- **Acceptance Criteria**:
+  - [x] Flyway `V6__evaluation_company_index.sql` + `AiEvaluation` (`ai_evaluations`) + strictly `company_id`-scoped `AiEvaluationRepository` + `EvaluationProperties`.
+  - [x] Path-traversal-safe `EvaluationDatasetLoader` + versioned 27-case `evaluations/failure-modes-v1.json` regression dataset covering all 10 `EvaluationCategory`s (`CONTEXT_RAG_INJECTION`, `TOOL_FAILURE_RESILIENCE`, `STATE_MACHINE_REPLAY`, `MEMORY_POLICY_ISOLATION`, `VERIFICATION_OUTPUT`, `PERMISSION_RBAC`, `LOOP_BUDGET_GUARD`, `SCOPE_DRIFT_PLANNER`, `APPROVAL_ESCALATION`, `COORDINATION_LOCK_ISOLATION`).
+  - [x] 10 deterministic `FailureModeEvaluator` beans wired against real production validators/guards (with isolated circuit-breaker/audit recorders), `EvaluationRunnerService` (fail-closed `EVALUATION:RUN`/`EVALUATION:READ` RBAC + `ai_audit_logs`), REST API (`POST /api/v1/evaluations/run`, `GET /api/v1/evaluations`, `GET /api/v1/evaluations/summary`), and Testcontainers PG17 + Redis tenant-isolation verification.

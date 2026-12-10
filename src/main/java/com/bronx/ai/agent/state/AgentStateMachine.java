@@ -4,12 +4,15 @@ import com.bronx.ai.agent.domain.AgentRunState;
 import com.bronx.ai.agent.domain.AgentVerificationStatus;
 import com.bronx.ai.agent.domain.AiAgentRun;
 import com.bronx.ai.agent.domain.AiAgentRunRepository;
+import com.bronx.ai.common.exception.ConcurrentCoordinationException;
 import com.bronx.ai.common.exception.IdempotencyConflictException;
 import com.bronx.ai.common.exception.InvalidStateTransitionException;
 import com.bronx.ai.common.exception.ResourceNotFoundException;
+import com.bronx.ai.observability.CorrelationContextHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -22,7 +25,8 @@ import java.util.UUID;
 
 /**
  * Enforces finite-state-machine invariants, tenant-scoped idempotency registration,
- * optimistic concurrency safety, and bounded short-transaction updates on {@link AiAgentRun}.
+ * optimistic concurrency safety, trace correlation persistence, and bounded short-transaction
+ * updates on {@link AiAgentRun}.
  */
 @Service
 public class AgentStateMachine {
@@ -66,10 +70,16 @@ public class AgentStateMachine {
             }
         }
 
+        String traceId = CorrelationContextHolder.currentTraceIdOrNull();
         try {
-            AiAgentRun created = transactionTemplate.execute(tx -> runRepository.saveAndFlush(
-                    new AiAgentRun(companyId, userId, conversationId, normalizedKey, requestPayloadJson)
-            ));
+            AiAgentRun created = transactionTemplate.execute(tx -> {
+                AiAgentRun entity = new AiAgentRun(
+                        companyId, userId, conversationId, normalizedKey, requestPayloadJson);
+                if (traceId != null && !traceId.isBlank()) {
+                    entity.setTraceId(traceId.length() <= 64 ? traceId : traceId.substring(0, 64));
+                }
+                return runRepository.saveAndFlush(entity);
+            });
             if (created == null) {
                 throw new IllegalStateException("Failed to persist new agent run");
             }
@@ -94,43 +104,94 @@ public class AgentStateMachine {
             String responsePayloadJson,
             String errorMessage
     ) {
-        return transactionTemplate.execute(tx -> {
-            AiAgentRun run = runRepository.findByIdAndCompanyId(runId, companyId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Agent run not found: " + runId));
+        return transitionInternal(
+                runId, companyId, null, targetState, intent, verificationStatus, responsePayloadJson, errorMessage);
+    }
 
-            AgentRunState current = run.getState();
-            if (!current.canTransitionTo(targetState)) {
-                throw new InvalidStateTransitionException(
-                        "Illegal agent run transition from " + current + " to " + targetState
-                                + " for run " + runId);
-            }
+    public AiAgentRun transitionExpected(
+            UUID runId,
+            long companyId,
+            AgentRunState expectedState,
+            AgentRunState targetState,
+            String intent,
+            AgentVerificationStatus verificationStatus,
+            String responsePayloadJson,
+            String errorMessage
+    ) {
+        return transitionInternal(
+                runId,
+                companyId,
+                expectedState,
+                targetState,
+                intent,
+                verificationStatus,
+                responsePayloadJson,
+                errorMessage);
+    }
 
-            run.setState(targetState);
-            if (intent != null && !intent.isBlank()) {
-                run.setIntent(intent);
-            }
-            if (verificationStatus != null) {
-                run.setVerificationStatus(verificationStatus);
-            }
-            if (responsePayloadJson != null) {
-                run.setResponsePayload(responsePayloadJson);
-            }
-            if (errorMessage != null) {
-                run.setErrorMessage(errorMessage);
-            }
-            if (targetState.isTerminal()) {
-                run.setCompletedAt(Instant.now());
-            }
+    private AiAgentRun transitionInternal(
+            UUID runId,
+            long companyId,
+            AgentRunState expectedState,
+            AgentRunState targetState,
+            String intent,
+            AgentVerificationStatus verificationStatus,
+            String responsePayloadJson,
+            String errorMessage
+    ) {
+        try {
+            return transactionTemplate.execute(tx -> {
+                AiAgentRun run = runRepository.findByIdAndCompanyId(runId, companyId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Agent run not found: " + runId));
 
-            AiAgentRun saved = runRepository.saveAndFlush(run);
-            log.atDebug()
-                    .addKeyValue("companyId", companyId)
-                    .addKeyValue("runId", runId)
-                    .addKeyValue("fromState", current)
-                    .addKeyValue("toState", targetState)
-                    .log("Agent run state transitioned");
-            return saved;
-        });
+                AgentRunState current = run.getState();
+                if (expectedState != null && current != expectedState) {
+                    throw new ConcurrentCoordinationException(
+                            "Agent run " + runId + " changed state concurrently (expected "
+                                    + expectedState + " but found " + current + ")");
+                }
+                if (!current.canTransitionTo(targetState)) {
+                    throw new InvalidStateTransitionException(
+                            "Illegal agent run transition from " + current + " to " + targetState
+                                    + " for run " + runId);
+                }
+
+                run.setState(targetState);
+                if (run.getTraceId() == null) {
+                    String traceId = CorrelationContextHolder.currentTraceIdOrNull();
+                    if (traceId != null && !traceId.isBlank()) {
+                        run.setTraceId(traceId.length() <= 64 ? traceId : traceId.substring(0, 64));
+                    }
+                }
+                if (intent != null && !intent.isBlank()) {
+                    run.setIntent(intent);
+                }
+                if (verificationStatus != null) {
+                    run.setVerificationStatus(verificationStatus);
+                }
+                if (responsePayloadJson != null) {
+                    run.setResponsePayload(responsePayloadJson);
+                }
+                if (errorMessage != null) {
+                    run.setErrorMessage(errorMessage);
+                }
+                if (targetState.isTerminal()) {
+                    run.setCompletedAt(Instant.now());
+                }
+
+                AiAgentRun saved = runRepository.saveAndFlush(run);
+                log.atDebug()
+                        .addKeyValue("companyId", companyId)
+                        .addKeyValue("runId", runId)
+                        .addKeyValue("fromState", current)
+                        .addKeyValue("toState", targetState)
+                        .log("Agent run state transitioned");
+                return saved;
+            });
+        } catch (ObjectOptimisticLockingFailureException ex) {
+            throw new ConcurrentCoordinationException(
+                    "Concurrent state modification conflict on agent run " + runId, ex);
+        }
     }
 
     public void markFailedSafely(UUID runId, long companyId, String errorMessage) {

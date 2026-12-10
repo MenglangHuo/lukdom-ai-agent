@@ -111,10 +111,13 @@ public class BronxJwtAuthFilter extends OncePerRequestFilter {
         }
 
         String clientIp = resolveClientIp(request);
+        com.bronx.ai.observability.CorrelationContext previousCorrelation = null;
         try {
             TenantContext tenantContext = verifyAndExtract(rawToken, clientIp);
             TenantContextHolder.set(tenantContext);
             CallerTokenHolder.set(rawToken);
+            previousCorrelation = com.bronx.ai.observability.CorrelationContextHolder
+                    .bindTenant(tenantContext.companyId(), tenantContext.userId());
 
             Set<SimpleGrantedAuthority> authorities = new HashSet<>();
             for (String perm : tenantContext.permissions()) {
@@ -134,6 +137,7 @@ public class BronxJwtAuthFilter extends OncePerRequestFilter {
             CallerTokenHolder.clear();
             filterChain.doFilter(request, response);
         } finally {
+            com.bronx.ai.observability.CorrelationContextHolder.restore(previousCorrelation);
             TenantContextHolder.clear();
             CallerTokenHolder.clear();
         }
