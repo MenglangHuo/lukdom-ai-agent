@@ -16,7 +16,8 @@ public record SubmitAgentRunRequest(
         String idempotencyKey,
         Boolean includeRag,
         @Min(1) @Max(20) Integer topK,
-        Boolean createConversation
+        Boolean createConversation,
+        Boolean confirmScopeChange
 ) {
     public SubmitAgentRunRequest(
             String query,
@@ -25,6 +26,17 @@ public record SubmitAgentRunRequest(
             Boolean includeRag,
             Integer topK
     ) {
-        this(query, conversationId, idempotencyKey, includeRag, topK, null);
+        this(query, conversationId, idempotencyKey, includeRag, topK, null, null);
+    }
+
+    public SubmitAgentRunRequest(
+            String query,
+            UUID conversationId,
+            String idempotencyKey,
+            Boolean includeRag,
+            Integer topK,
+            Boolean createConversation
+    ) {
+        this(query, conversationId, idempotencyKey, includeRag, topK, createConversation, null);
     }
 }

@@ -86,6 +86,22 @@ public class StepCheckpointService {
         );
     }
 
+    public void skipStep(
+            UUID stepId,
+            long companyId,
+            String note,
+            int latencyMs
+    ) {
+        transactionTemplate.executeWithoutResult(tx ->
+                stepRepository.findByIdAndCompanyId(stepId, companyId).ifPresent(step -> {
+                    step.setStatus(AgentStepStatus.SKIPPED);
+                    step.setErrorMessage(note);
+                    step.setLatencyMs(latencyMs);
+                    stepRepository.save(step);
+                })
+        );
+    }
+
     @Transactional(readOnly = true)
     public Optional<AiAgentStep> findCompletedStep(
             UUID runId,

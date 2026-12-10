@@ -2,6 +2,7 @@ package com.bronx.ai.agent.api;
 
 import com.bronx.ai.agent.api.dto.AgentRunResponse;
 import com.bronx.ai.agent.api.dto.SubmitAgentRunRequest;
+import com.bronx.ai.agent.domain.AgentRunState;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -39,6 +40,12 @@ public class AgentController {
         AgentRunResponse response = agentApplicationService.submitRun(request, headerIdempotencyKey);
         if (response.replayed()) {
             return ResponseEntity.ok(response);
+        }
+        if (response.state() == AgentRunState.WAITING_APPROVAL) {
+            return ResponseEntity
+                    .accepted()
+                    .location(URI.create("/api/v1/agent/runs/" + response.id()))
+                    .body(response);
         }
         return ResponseEntity
                 .created(URI.create("/api/v1/agent/runs/" + response.id()))

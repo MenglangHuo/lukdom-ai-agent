@@ -142,6 +142,14 @@ bronx:
       summary-trigger-messages: ${MEMORY_SUMMARY_TRIGGER_MESSAGES:16}
       default-preference-ttl-days: ${MEMORY_DEFAULT_PREFERENCE_TTL_DAYS:90}
       max-active-memories-per-prompt: ${MEMORY_MAX_ACTIVE_PER_PROMPT:12}
+    approval:
+      enabled: ${APPROVAL_ENABLED:true}
+      default-ttl-minutes: ${APPROVAL_DEFAULT_TTL_MINUTES:60}
+      high-risk-order-quantity-threshold: ${APPROVAL_ORDER_QTY_THRESHOLD:10}
+      require-approval-for-all-high-risk-writes: ${APPROVAL_ALL_HIGH_RISK_WRITES:false}
+      require-approval-for-financial-mutations: ${APPROVAL_FINANCIAL_MUTATIONS:true}
+      min-confidence-score: ${APPROVAL_MIN_CONFIDENCE_SCORE:0.70}
+      expiration-sweep-ms: ${APPROVAL_EXPIRATION_SWEEP_MS:60000}
 
 logging:
   level:

@@ -1,6 +1,6 @@
-# System Architecture — Implemented Snapshot (Through Project 07)
+# System Architecture — Implemented Snapshot (Through Project 09)
 
-> Authoritative detailed architecture lives in [`../ARCHITECTURE.md`](../ARCHITECTURE.md). This document summarizes the **currently running modular-monolith architecture** across Phases 0–7 (`73/73` verified tests).
+> Authoritative detailed architecture lives in [`../ARCHITECTURE.md`](../ARCHITECTURE.md). This document summarizes the **currently running modular-monolith architecture** across Phases 0–9 (`95/95` verified tests).
 
 ---
 
@@ -16,7 +16,9 @@
 | **Project 05** | Verification Failure (Read-After-Write) | `COMPLETED` | `agent.verification` (`VerificationService`, `WriteToolVerifier`, `OrderWriteVerifier`, `StructuredOutputValidator`, `VerificationOutcome`) integrated into `AgentOrchestrator.verifyAndCompleteRun` |
 | **Project 06** | Permission Failure (RBAC, Revocation & Audit) | `COMPLETED` | `audit` (`AiAuditLog`, `AuditOutcome`, `AuditLogService`, `/api/v1/audit-logs`), `TokenRevocationService` (`token_version` Redis + DB), `ProblemSecurityHandler` (`401`/`403` `ProblemDetail`), `ToolAuthorizationService` wired into `ToolExecutionService` |
 | **Project 07** | Looping (Budgets, Cycle Guard & Usage) | `COMPLETED` | `reliability.guard` (`ExecutionLoopGuard`, `RunBudgetTracker`, `LoopGuardProperties`, `LoopGuardException`), `observability` (`AiUsageRecord`, `UsageTrackingService`, `/api/v1/usage`) wired into `AgentCheckpointAdvisor`, `ToolExecutionService`, `AgentOrchestrator` |
-| **Projects 08–10** | Scope, Escalation, Coordination | `TODO` | Scheduled in [`../ROADMAP.md`](../ROADMAP.md) |
+| **Project 08** | Scope Drift (Intent & Allowlist Guards) | `COMPLETED` | `agent.planner` (`AgentIntent`, `IntentClassifier`, `AllowedToolPolicy`, `PlanValidator`, `AgentPlan`), `reliability.guard` (`ScopePolicyGuard`, `ScopePolicyContext`, `ScopeContextHolder`), `confirmScopeChange` confirmation escalation in `AgentOrchestrator` + `ToolExecutionService` |
+| **Project 09** | Bad Escalation (HITL Approvals) | `COMPLETED` | Flyway `V4` (`chk_ai_approvals_no_self_decision`), `approval` (`RiskEscalationService`, `ApprovalExecutionBridge`, `ApprovalService`, `ApprovalExpirationJob`, `/api/v1/approvals`), `ApprovalExecutionHook` SPI, `AgentToolExecutionConfiguration` exception rethrow, `WAITING_APPROVAL` pause (`202 Accepted`) & `resumeApprovedRun(...)` |
+| **Project 10** | Coordination Failure | `TODO` | Scheduled in [`../ROADMAP.md`](../ROADMAP.md) |
 
 ---
 
@@ -28,6 +30,7 @@ com.bronx.ai
 │   ├── exception   # ResourceNotFoundException, DuplicateDocumentException, InvalidStateTransitionException, IdempotencyConflictException
 │   └── web         # GlobalExceptionHandler (RFC 7807 ProblemDetail)
 ├── audit           # AiAuditLog, AuditOutcome, AiAuditLogRepository, AuditLogService, api/{AuditLogController, AuditLogApplicationService, AuditLogDto}
+├── approval        # api/{ApprovalController, ApprovalApplicationService, dto/*}, config/ApprovalProperties, domain/{AiApproval, ApprovalStatus, AiApprovalRepository}, service/{RiskEscalationService, ApprovalExecutionBridge, ApprovalService, ApprovalExpirationJob, ApprovalProposal}
 ├── security        # SecurityConfig, BronxJwtAuthFilter, TokenRevocationService, ProblemSecurityHandler, ToolAuthorizationService, JwtProperties, TenantContext, TenantContextHolder, CallerTokenHolder
 ├── provider        # BronxAiProviderProperties, OllamaProviderConfiguration, AiModelConfig, AiModelConfigRepository, ModelRoutingService
 ├── context         # ContextBuilder, ContextPolicy, ContextCompressor, ContextValidator, TokenEstimator
@@ -42,7 +45,7 @@ com.bronx.ai
 │   └── retrieval   # DocumentRetrievalService, DocumentVectorStore, RetrievedChunk
 ├── tools
 │   ├── api         # ToolController, ToolApplicationService, dto/{ToolDescriptorDto, ToolExecutionDto}
-│   ├── audit       # AiToolExecution, AiToolExecutionRepository, ToolExecutionService, ToolExecutionHook, AiAgentRunStub
+│   ├── audit       # AiToolExecution, AiToolExecutionRepository, ToolExecutionService, ToolExecutionHook, ApprovalExecutionHook, AiAgentRunStub
 │   ├── client      # CrmClientProperties, BronxCrmClient, CrmSearchQuery
 │   ├── customer    # CustomerTools
 │   ├── product     # ProductTools
@@ -53,10 +56,11 @@ com.bronx.ai
 ├── agent
 │   ├── api         # AgentController, AgentApplicationService, dto/{SubmitAgentRunRequest, AgentRunResponse, AgentStepDto}
 │   ├── domain      # AgentRunState, AgentStepType, AgentStepStatus, AgentVerificationStatus, AiAgentRun, AiAgentStep, repositories
+│   ├── planner     # AgentIntent, AgentPlan, IntentClassifier, AllowedToolPolicy, PlanValidator
 │   ├── state       # AgentStateMachine, StepCheckpointService, AgentRunContext, AgentRunContextHolder, AgentToolExecutionHook
 │   ├── verification# VerificationService, WriteToolVerifier, OrderWriteVerifier, StructuredOutputValidator, VerificationOutcome
-│   └── orchestrator# AgentProperties, AgentCheckpointAdvisor, AgentOrchestrator, AgentRecoveryService
-├── reliability     # ResilienceProperties, CrmCircuitBreaker, RetryPolicyGuard, guard/{ExecutionLoopGuard, RunBudgetTracker, LoopGuardProperties, LoopGuardException, LoopStopReason, LoopGuardContextHolder}
+│   └── orchestrator# AgentProperties, AgentToolExecutionConfiguration, AgentCheckpointAdvisor, AgentOrchestrator, AgentRecoveryService
+├── reliability     # ResilienceProperties, CrmCircuitBreaker, RetryPolicyGuard, guard/{ExecutionLoopGuard, RunBudgetTracker, LoopGuardProperties, LoopGuardException, LoopStopReason, LoopGuardContextHolder, ScopePolicyGuard, ScopePolicyContext, ScopeContextHolder}
 └── observability   # PgVectorHealthIndicator, AiUsageRecord, AiUsageRecordRepository, UsageTrackingService, api/{UsageController, UsageApplicationService, UsageRecordDto}
 ```
 

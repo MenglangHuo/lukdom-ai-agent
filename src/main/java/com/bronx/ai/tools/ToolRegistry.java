@@ -49,4 +49,16 @@ public class ToolRegistry {
     public ToolCallback[] callbacks() {
         return callbackProvider.getToolCallbacks();
     }
+
+    public Optional<ToolCallback> findCallback(String toolName) {
+        if (toolName == null || toolName.isBlank()) {
+            return Optional.empty();
+        }
+        for (ToolCallback callback : callbackProvider.getToolCallbacks()) {
+            if (toolName.equals(callback.getToolDefinition().name())) {
+                return Optional.of(callback);
+            }
+        }
+        return Optional.empty();
+    }
 }

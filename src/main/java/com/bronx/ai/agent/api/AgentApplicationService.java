@@ -64,7 +64,8 @@ public class AgentApplicationService {
                         effectiveKey,
                         request.query(),
                         request.includeRag(),
-                        request.topK()
+                        request.topK(),
+                        Boolean.TRUE.equals(request.confirmScopeChange())
                 )
         );
         return toResponse(result.run(), result.replayedFromIdempotency(), true);
@@ -109,6 +110,7 @@ public class AgentApplicationService {
                 run.getToolCallCount(),
                 run.getIdempotencyKey(),
                 replayed,
+                payload != null ? payload.pendingApprovalId() : null,
                 payload != null ? payload.answer() : null,
                 payload != null ? payload.provider() : null,
                 payload != null ? payload.model() : null,

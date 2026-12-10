@@ -79,36 +79,46 @@ Verified against local runtime, official Spring documentation, and Maven Central
 - **Project 07 — Looping (`COMPLETED` & Verified)**:
   - **Execution Guardrails (`com.bronx.ai.reliability.guard`)**: `LoopGuardProperties` (`bronx.ai.guard`), `LoopStopReason` (`MAX_ITERATIONS_EXCEEDED`, `MAX_TOOL_CALLS_EXCEEDED`, `DUPLICATE_TOOL_LOOP`, `TOKEN_BUDGET_EXCEEDED`, `RUN_TIMEOUT_EXCEEDED`), `LoopGuardException`, `RunBudgetTracker`, `LoopGuardContextHolder`, and `ExecutionLoopGuard` (with lexicographically sorted canonical JSON SHA-256 duplicate-tool loop detection), enforced across `AgentCheckpointAdvisor`, `ToolExecutionService` (persisting `CANCELLED` rows with `0` CRM calls on trip), and `AgentOrchestrator` (`LOOP_GUARD_TRIGGERED` audit + `FAILED` explainable termination).
   - **Usage & Cost Telemetry (`com.bronx.ai.observability`)**: `AiUsageRecord`, `AiUsageRecordRepository`, `UsageTrackingService` (persisting `ai_usage_records` in short TXs), and tenant-scoped `GET /api/v1/usage` (`UsageController` / `UsageApplicationService` / `UsageRecordDto`), `73/73` total tests passing.
+- **Project 08 — Scope Drift (`COMPLETED` & Verified)**:
+  - **Planner & Capability Attenuation (`com.bronx.ai.agent.planner`)**: `AgentIntent` (`GENERAL_CHAT`, `CRM_QA`, `ANALYTICS_REPORTING`, `ORDER_MUTATION`, `FINANCIAL_MUTATION`), `IntentClassifier` (mixed read+write escalation flagging unless `confirmScopeChange = true`), `AllowedToolPolicy` (exposing strictly `READ_ONLY` `@Tool`s for read-only/analytical prompts), `PlanValidator` (fail-closed check blocking non-`READ_ONLY` tools in read-only plans), and `AgentPlan`.
+  - **Runtime Scope Guard & Confirmation Gate (`com.bronx.ai.reliability.guard` & `AgentOrchestrator`)**: `ScopePolicyContext`, `ScopeContextHolder`, and `ScopePolicyGuard` wired before tool execution inside `ToolExecutionService` (blocking out-of-scope calls with `ExecutionStatus.DENIED` + `SCOPE_DRIFT_BLOCKED` in `ai_audit_logs` and `0` CRM HTTP requests), unconfirmed read-to-write escalations pausing cleanly (`SCOPE_ESCALATION_CONFIRMATION_REQUIRED`, `AuditOutcome.ESCALATED`, `0` LLM/CRM calls), and backward-compatible checkpoint deserialization, `83/83` total tests passing.
+- **Project 09 — Bad Escalation (`COMPLETED` & Verified)**:
+  - **Database & Risk Classification (`V4` & `com.bronx.ai.approval`)**: Flyway `V4__approval_separation_of_duties.sql` adds `chk_ai_approvals_no_self_decision` (`decided_by IS NULL OR decided_by <> requested_by`) on `ai_approvals`; `ApprovalProperties` (`bronx.ai.approval`) and `RiskEscalationService` escalate `FINANCIAL_MUTATION` tools, bulk `HIGH_RISK_WRITE` (`totalQuantity >= 10`), sensitive payload keywords, and low confidence (`< 0.70`).
+  - **HITL Pause-and-Resume & Separation of Duties**: `ApprovalExecutionHook` SPI + `ApprovalExecutionBridge` throw `ApprovalRequiredException` through `AgentToolExecutionConfiguration` (`DefaultToolExecutionExceptionProcessor` wired via `ToolCallAdvisor` in `ModelRoutingService`), aborting the ReAct tool loop cleanly; `AgentOrchestrator` records `APPROVAL_REQUEST` + `WAITING_APPROVAL` (`202 Accepted` with `pendingApprovalId`, `0` CRM writes). `ApprovalController` (`/api/v1/approvals`) + `ApprovalService` enforce `ai:approval:decide`, expiration checks, and `APPROVAL_SELF_DECISION_DENIED` (`403`), invoke `AgentOrchestrator.resumeApprovedRun(...)` once on approval with read-after-write verification (`COMPLETED` + `VERIFIED`), support `/reject` (`FAILED`) and `/cancel` (`CANCELLED`), and run `@Scheduled` `ApprovalExpirationJob` (`EXPIRED` + `TIMED_OUT`), `95/95` total tests passing.
 
 ## 6. Current Implementation Progress
 
-- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), Project 03 (State Failure), Project 04 (Memory Failure), Project 05 (Verification Failure), Project 06 (Permission Failure), and Project 07 (Looping).
-- **Next Recommended Milestone**: Project 08 — Scope Drift (intent classification, dynamic per-intent tool allowlists hiding write tools from read-only prompts, plan/scope validation).
+- **Completed Milestones**: Phase 0 (Foundation), Project 01 (Context Failure), Project 02 (Tool Failure), Project 03 (State Failure), Project 04 (Memory Failure), Project 05 (Verification Failure), Project 06 (Permission Failure), Project 07 (Looping), Project 08 (Scope Drift), and Project 09 (Bad Escalation).
+- **Next Recommended Milestone**: Project 10 — Coordination Failure (concurrent write/approval lock guards, stale-run sweeps, and cross-module failure-injection integration).
 
 ## 7. Known Bugs and Limitations
 
 - `AiAgentRunStub` remains only as a fallback anchor when `@Tool` methods are executed standalone outside an active `AgentOrchestrator` run.
 - Only `createDraftOrder` currently has a `WriteToolVerifier` (`OrderWriteVerifier`); adding new non-`READ_ONLY` write tools requires registering a paired `WriteToolVerifier` (otherwise `VerificationService` fails closed).
-- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, `ConversationController`, `AuditLogController`, and `UsageController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
+- `Page<...>` serialization in `DocumentController`, `ToolController`, `AgentController`, `ConversationController`, `AuditLogController`, `UsageController`, and `ApprovalController` triggers a Spring Data `PageImpl` JSON stability warning (`REV-008`).
 
 ## 8. Pending Tasks
 
-- User review of Project 07 and approval to proceed to **Project 08 — Scope Drift** (`P08-00`).
+- User review of Project 09 and approval to proceed to **Project 10 — Coordination Failure** (`P10-00`).
 
 ## 9. Important Lessons Learned
 
 - **Spring Boot 4.1.3 breaking/modular shifts**:
   - `spring-boot-starter-webmvc` replaces `spring-boot-starter-web`; `spring-boot-starter-flyway` is mandatory for Flyway auto-config; `spring-boot-starter-webmvc-test` is used for web tests; Jackson 3 uses `tools.jackson.databind.json.JsonMapper` (`JsonNode.asString()` replaces deprecated `asText()`).
+  - Jackson 3 rejects missing JSON fields mapped to primitive `boolean`/`int` components on Java `record`s by default (`FAIL_ON_NULL_FOR_PRIMITIVES`), so persisted checkpoint/request records (`RunRequestSnapshot`, `PlanOutput`) should use boxed `Boolean`/`Integer` for evolution-safe backward compatibility.
   - `HealthIndicator` and `Health` live in `org.springframework.boot.health.contributor` (not `actuate.health`).
   - `UserDetailsServiceAutoConfiguration` lives in `org.springframework.boot.security.autoconfigure` and should be excluded in stateless API services to remove the auto-generated dev password.
   - Testcontainers `2.0.5` is managed by Boot `4.1.3` under new artifact IDs `testcontainers-junit-jupiter` and `testcontainers-postgresql` (using non-generic `org.testcontainers.postgresql.PostgreSQLContainer`).
 - **Hibernate 7 `ddl-auto: validate` + PostgreSQL `jsonb` / `pgvector`**: Map `jsonb` String fields with `@JdbcTypeCode(SqlTypes.JSON)` and keep `vector(768)` columns in a dedicated `JdbcClient` store (`DocumentVectorStore`) rather than forcing custom Hibernate vector types on regular JPA entities.
 - **PostgreSQL `JSONB` Replay Equality**: PostgreSQL `JSONB` normalizes whitespace and reorders object keys, so deterministic tool-call replay matching must compare parsed `JsonNode` trees structurally rather than raw JSON strings.
 - **Bronx CRM Contract Alignment**: CRM `OrderController`/`PaymentController` use `Idempotency-Key` (not `X-Idempotency-Key`) and `ApiResponse<T>` envelopes; CRM JWTs (`../crm`) use `RS512`, `companyId`, `authorities`, `tokenUse: "access"`, and `<userId>:<userType>` subjects.
-- **Spring DI Multi-Constructor Rule**: When a Spring bean has a second test-only constructor (like `CrmCircuitBreaker`), annotate the primary constructor with `@Autowired` so Spring doesn't look for a default `<init>()`.
+- **Spring DI Multi-Constructor Rule & Lazy SPI Cycle Prevention**:
+  - When a Spring bean has a second test-only constructor (like `CrmCircuitBreaker`), annotate the primary constructor with `@Autowired` so Spring doesn't look for a default `<init>()`.
+  - Use lazy `ObjectProvider<...>` lookups at invocation time (not eager constructor resolution) across `ToolExecutionService` <-> `ApprovalExecutionHook` <-> `ToolRegistry` to prevent circular bean initialization across `tools`, `approval`, and `agent`.
 - **Spring AI 2.0.3 Tool Calling & Ollama Cloud**:
   - `OllamaApi` uses `OllamaApi.builder()` and has no built-in API key property; isolating `Authorization: Bearer <key>` on a dedicated `OllamaApi` bean supports both Ollama Cloud and local Ollama without leaking keys onto shared HTTP clients.
   - Use `ToolCallingChatOptions.builder()` (rather than plain `ChatOptions.builder()`) when building routed `ChatClient`s with tools; `ChatClientRequestSpec.toolCallbacks(...)` is deprecated in favor of `ToolCallingChatOptions.Builder.toolCallbacks(...)`. In tests mocking `ChatModel`, stub `chatModel.getOptions()` because `DefaultChatClientUtils` calls `.mutate()` on it.
+  - `ChatClient.builder(chatModel)` does not automatically apply Spring-managed `ToolExecutionExceptionProcessor` beans; pass a `DefaultToolCallingManager` built with the `ToolExecutionExceptionProcessor` into `ToolCallAdvisor.builder().toolCallingManager(...)` inside `ModelRoutingService` so `ApprovalRequiredException` and `LoopGuardException` abort the ReAct tool loop immediately.
 
 ## 10. Last Updated Date
 

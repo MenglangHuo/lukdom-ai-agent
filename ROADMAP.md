@@ -183,40 +183,40 @@ An agent encounters an ambiguous tool error (e.g., *"Customer not found"* or val
 
 ---
 
-## Project 08 — Scope Drift (`TODO`)
+## Project 08 — Scope Drift (`COMPLETED`)
 
 ### 1. The Failure Mode
 A user asks a read-only analytical question (*"Summarize overdue invoices for Q3 and suggest what we should do"*), and an overly eager agent interprets *"suggest what we should do"* as permission to **mutate CRM state** (issuing credit notes, emailing customers, or canceling orders) without explicit intent.
 
-### 2. What We Will Build
-- **Intent & Risk Classifier (`com.bronx.ai.agent.planner`)**: Classifies the user request up front into explicit intent categories (e.g., `CRM_QA`, `ANALYTICS_REPORTING`, `DRAFT_QUOTATION`, `ORDER_MUTATION`, `FINANCIAL_MUTATION`) via structured output validated against Java enums.
-- **Per-Intent Tool Allowlist Policy**: Dynamically filters which Spring AI `@Tool` definitions are even exposed to the LLM for that run (`CRM_QA` / `ANALYTICS_REPORTING` receive **only** `READ_ONLY` tools—write tools do not exist in the model's tool schema for that turn!).
-- **Plan & Scope Validator**: Before executing any multi-step plan, checks that every planned tool is permitted by the classified intent. If a task requires escalating from read-only to write scope, pauses and asks the user for explicit confirmation.
+### 2. What Was Built
+- **Intent & Risk Classifier (`com.bronx.ai.agent.planner`)**: `AgentIntent` (`GENERAL_CHAT`, `CRM_QA`, `ANALYTICS_REPORTING`, `ORDER_MUTATION`, `FINANCIAL_MUTATION`) and deterministic `IntentClassifier` classifying prompts up front and flagging mixed read+write escalation prompts unless `SubmitAgentRunRequest.confirmScopeChange` is `true`.
+- **Per-Intent Tool Allowlist Policy (`AllowedToolPolicy` & `PlanValidator`)**: Dynamically filters Spring AI `ToolCallback` schemas before `ChatClient` execution so read-only and analytical intents receive strictly `READ_ONLY` tools, while `PlanValidator` fails closed if a non-`READ_ONLY` tool enters a read-only plan.
+- **Runtime Scope Guard & Confirmation Gate (`ScopePolicyGuard`, `ScopePolicyContext`, `ScopeContextHolder`)**: Binds the validated allowlist per run in `AgentOrchestrator`, pauses unconfirmed read-to-write escalations (`SCOPE_ESCALATION_CONFIRMATION_REQUIRED`, `AuditOutcome.ESCALATED`, `0` LLM/CRM calls), and blocks any out-of-scope tool invocation inside `ToolExecutionService` (`ExecutionStatus.DENIED`, `SCOPE_DRIFT_BLOCKED`, `0` CRM calls).
 
 ### 3. AI Engineering Concepts & System Design Logic
-- **Capability Attenuation (Least-Privilege Tool Exposure)**: The most reliable way to prevent an LLM from calling an unwanted write tool is **not to pass that tool definition in the prompt schema at all** when the intent is read-only.
-- **Structured Output Planning**: Forcing the planner to emit a typed `AgentPlan(intent, allowedTools, steps)` Java `record` before execution allows deterministic Java policy code to audit the plan *before* side effects occur.
+- **Capability Attenuation (Least-Privilege Tool Exposure)**: Excluding mutating tool definitions from `ToolCallingChatOptions` for read-only intents prevents unintended CRM writes at the schema level.
+- **Defense-in-Depth Runtime Guard + Explicit Scope Confirmation**: Combining pre-LLM `AgentPlan` allowlists, explicit user confirmation on scope escalation, and runtime `ScopePolicyGuard` checks guarantees prompt injections or hallucinated tool calls cannot mutate CRM data.
 
 ---
 
-## Project 09 — Bad Escalation (`TODO`)
+## Project 09 — Bad Escalation (`COMPLETED`)
 
 ### 1. The Failure Mode
 Autonomous agents silently execute irreversible, high-impact actions (voiding paid invoices, applying massive discounts, issuing refunds, bulk-canceling orders) when uncertain—or worse, in broken implementations, an agent calls its own approval tool and **approves its own action**.
 
-### 2. What We Will Build
-- **Risk & Confidence Scoring (`com.bronx.ai.approval`)**: Evaluates planned mutations by tool `RiskLevel`, financial thresholds (e.g., order/discount amount), and model confidence.
+### 2. What We Built
+- **Risk & Confidence Scoring (`com.bronx.ai.approval`)**: `RiskEscalationService` and `ApprovalProperties` classify planned mutations by tool `RiskLevel` (`FINANCIAL_MUTATION`), bulk `HIGH_RISK_WRITE` threshold (`totalQuantity >= 10`), sensitive payload keywords, and model confidence (`confidence < 0.70`).
 - **Human-in-the-Loop (HITL) Gate**:
-  - When escalation is required, `AgentOrchestrator` persists an `ai_approvals` record (`status = PENDING`, `proposed_payload` JSONB, `expires_at` UTC), transitions `ai_agent_runs.state` to `WAITING_APPROVAL`, logs to `ai_audit_logs`, and returns `202 Accepted` with the pending `approvalId`.
+  - When escalation is required, `ApprovalExecutionBridge` (invoked via `ApprovalExecutionHook` inside `ToolExecutionService`) throws `ApprovalRequiredException` through `AgentToolExecutionConfiguration`. `AgentOrchestrator` persists an `ai_approvals` record (`status = PENDING`, `proposed_payload` JSONB, `expires_at` UTC), records an `APPROVAL_REQUEST` step, transitions `ai_agent_runs.state` to `WAITING_APPROVAL`, logs to `ai_audit_logs`, and returns `202 Accepted` with the pending `pendingApprovalId`.
 - **Approval REST Endpoints & Enforcement**:
-  - `POST /api/v1/approvals/{id}/approve` and `POST /api/v1/approvals/{id}/reject` / `cancel`.
-  - Validates caller is an authenticated **human** user in the **same `company_id`**, holds the required approval RBAC permission, and enforces `expires_at > now()`.
-  - DB check constraint (`chk_ai_approvals_decision_actor`) + service logic ensure `decided_by` is an authorized human actor, and an agent run can never invoke approval endpoints on itself.
-- **Expiration Sweeper**: Scheduled job transitions stale `PENDING` approvals past `expires_at` to `EXPIRED` and closes associated runs cleanly.
+  - `GET /api/v1/approvals`, `GET /api/v1/approvals/{id}`, `POST /api/v1/approvals/{id}/approve`, `POST /api/v1/approvals/{id}/reject`, and `POST /api/v1/approvals/{id}/cancel`.
+  - Validates caller is an authenticated **human** user in the **same `company_id`**, holds the required approval RBAC permission (`ai:approval:decide`), enforces `expires_at > now()`, and blocks self-approval (`403 Forbidden`, `APPROVAL_SELF_DECISION_DENIED`).
+  - Flyway `V4__approval_separation_of_duties.sql` (`chk_ai_approvals_no_self_decision`: `decided_by IS NULL OR decided_by <> requested_by`) + `ApprovalService` ensure `decided_by` is a distinct authorized human actor, and `AgentOrchestrator.resumeApprovedRun(...)` executes the approved `proposed_payload` once with read-after-write verification.
+- **Expiration Sweeper**: Scheduled `ApprovalExpirationJob` (`@EnableScheduling`) transitions stale `PENDING` approvals past `expires_at` to `EXPIRED` and closes associated `WAITING_APPROVAL` runs as `TIMED_OUT`.
 
 ### 3. AI Engineering Concepts & System Design Logic
-- **Pause-and-Resume Asynchronous Agent Pattern**: Instead of blocking an HTTP thread waiting for human approval, the agent serializes its exact execution plan + proposed tool payload to PostgreSQL and frees all compute/threads until an independent human HTTP request resumes the run.
-- **Separation of Duties (Proposer ≠ Approver)**: The AI agent acts strictly as a *proposer*; only a verified human JWT with approval authority can transition `PENDING → APPROVED` and trigger execution.
+- **Pause-and-Resume Asynchronous Agent Pattern**: Instead of blocking an HTTP thread waiting for human approval, the agent aborts the Spring AI tool loop immediately via `ToolExecutionExceptionProcessor`, serializes its exact execution plan + proposed tool payload to PostgreSQL, and frees all threads until an independent human HTTP request resumes the run.
+- **Separation of Duties (Proposer ≠ Approver)**: The AI agent acts strictly as a *proposer*; only a verified distinct human JWT with approval authority can transition `PENDING → APPROVED` and trigger execution.
 
 ---
 

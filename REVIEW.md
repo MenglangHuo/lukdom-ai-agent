@@ -1,6 +1,6 @@
 # REVIEW.md — Engineering Review Findings & Technical Debt Log
 
-Last Review: `2026-12-09` (Project 07 — Looping — Post-Verification Review)
+Last Review: `2026-12-09` (Project 09 — Bad Escalation — Post-Verification Review)
 
 ## Active Findings & Risks
 
@@ -15,6 +15,16 @@ Last Review: `2026-12-09` (Project 07 — Looping — Post-Verification Review)
 | `REV-007` | Info | Git Repository Boundary | `.git` resides in parent directory `/media/menglanghuo/Menglang/Bronx/crm-app`; `crm-agent/` is currently untracked alongside modified sibling `../crm-dashboard`. | `OPEN` | Confirm whether `crm-agent/` should be committed inside the parent monorepo or initialized as an independent git repository. |
 | `REV-008` | Low | Paginated JSON Stability | Spring Data logs `Serializing PageImpl instances as-is is not supported` when returning `Page<DocumentResponse>`, `Page<ToolExecutionDto>`, `Page<AgentRunResponse>`, `Page<ConversationResponse>`, `Page<AuditLogDto>`, and `Page<UsageRecordDto>`. | `OPEN` | Adopt `PagedModel` or `@EnableSpringDataWebSupport(pageSerializationMode = VIA_DTO)` before external dashboard clients rely on pagination JSON shape. |
 | `REV-009` | Low | Write Tool Verifier Extensibility | Currently only `createDraftOrder` is registered as a mutating CRM tool (`OrderWriteVerifier`). Adding future write tools (invoice/payment mutations) without a matching `WriteToolVerifier` intentionally fails closed in `VerificationService`. | `OPEN` | Implement a paired `WriteToolVerifier` bean whenever any new non-`READ_ONLY` CRM `@Tool` is added. |
+
+## Verification Audit (Project 09 — Bad Escalation)
+
+- **Automated Tests**: `./mvnw test` passed `95/95` (`0` failures, `0` errors, `0` skipped) including `RiskEscalationServiceTest`, `ApprovalServiceTest`, and Testcontainers PG17 + Redis `ApprovalWorkflowIntegrationTest` (with Flyway `V4__approval_separation_of_duties.sql` validated).
+- **HITL Escalation & Separation-of-Duties Coverage**: Verified bulk `createDraftOrder` (`totalQuantity >= 10`) pausing the Spring AI tool loop immediately (`AgentToolExecutionConfiguration` + `ToolExecutionExceptionProcessor`), transitioning the run to `WAITING_APPROVAL` (HTTP `202 Accepted` with `pendingApprovalId`, `0` CRM writes on initial proposal), blocking self-approval (`403 Forbidden` + `APPROVAL_SELF_DECISION_DENIED` + `chk_ai_approvals_no_self_decision`), cross-tenant access (`404`), and unauthorized approvers (`403`), resuming approved runs once via `AgentOrchestrator.resumeApprovedRun(...)` with post-write CRM `GET` verification (`COMPLETED` + `VERIFIED`), and cleanly rejecting/canceling/expiring (`ApprovalExpirationJob` -> `EXPIRED` + `TIMED_OUT`).
+
+## Verification Audit (Project 08 — Scope Drift)
+
+- **Automated Tests**: `./mvnw test` passed `83/83` (`0` failures, `0` errors, `0` skipped) including `IntentClassifierAndPlanValidatorTest`, `ScopePolicyGuardTest`, and Testcontainers PG17 + Redis `ScopeDriftIntegrationTest`.
+- **Scope Control & Backward Compatibility Coverage**: Verified capability attenuation hiding mutating `@Tool` callbacks from `ToolCallingChatOptions` on `ANALYTICS_REPORTING`, runtime `ScopePolicyGuard` blocking out-of-scope write calls inside `ToolExecutionService` (`ExecutionStatus.DENIED`, `SCOPE_DRIFT_BLOCKED` audit log, `0` CRM HTTP requests), mixed read+write escalation confirmation (`confirmScopeChange=false` -> `ESCALATED`, `0` LLM/CRM calls; `confirmScopeChange=true` -> `ORDER_MUTATION`, `COMPLETED` + `VERIFIED`), and Jackson 3 backward compatibility on legacy `RunRequestSnapshot`/`PlanOutput` crash-recovery checkpoints.
 
 ## Verification Audit (Project 07 — Looping)
 

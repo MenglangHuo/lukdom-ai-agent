@@ -5,6 +5,7 @@ import com.bronx.ai.reliability.RetryPolicyGuard.CircuitOpenException;
 import com.bronx.ai.reliability.RetryPolicyGuard.ExhaustedTransientException;
 import com.bronx.ai.reliability.guard.ExecutionLoopGuard;
 import com.bronx.ai.reliability.guard.LoopGuardException;
+import com.bronx.ai.reliability.guard.ScopePolicyGuard;
 import com.bronx.ai.security.TenantContext;
 import com.bronx.ai.security.TenantContextHolder;
 import com.bronx.ai.security.ToolAuthorizationService;
@@ -35,9 +36,8 @@ import java.util.stream.Collectors;
 
 /**
  * Executes CRM tool invocations inside {@link RetryPolicyGuard} after enforcing server-side
- * {@link ToolAuthorizationService} checks and {@link ExecutionLoopGuard} budgets, persisting full
- * tenant-scoped audit trails to {@code ai_tool_executions} without holding DB transactions
- * open across outbound CRM HTTP calls.
+ * {@link ToolAuthorizationService} checks, {@link ScopePolicyGuard}, and {@link ExecutionLoopGuard}
+ * budgets, persisting full tenant-scoped audit trails to {@code ai_tool_executions}.
  */
 @Service
 public class ToolExecutionService {
@@ -48,32 +48,38 @@ public class ToolExecutionService {
     private final AiToolExecutionRepository executionRepository;
     private final RetryPolicyGuard retryPolicyGuard;
     private final ToolAuthorizationService toolAuthorizationService;
+    private final ScopePolicyGuard scopePolicyGuard;
     private final ExecutionLoopGuard executionLoopGuard;
     private final Validator validator;
     private final TransactionTemplate transactionTemplate;
     private final JsonMapper jsonMapper;
     private final ToolExecutionHook toolExecutionHook;
+    private final ObjectProvider<ApprovalExecutionHook> approvalExecutionHookProvider;
 
     public ToolExecutionService(
             AiAgentRunStubRepository runStubRepository,
             AiToolExecutionRepository executionRepository,
             RetryPolicyGuard retryPolicyGuard,
             ToolAuthorizationService toolAuthorizationService,
+            ScopePolicyGuard scopePolicyGuard,
             ExecutionLoopGuard executionLoopGuard,
             Validator validator,
             TransactionTemplate transactionTemplate,
             JsonMapper jsonMapper,
-            ObjectProvider<ToolExecutionHook> toolExecutionHookProvider
+            ObjectProvider<ToolExecutionHook> toolExecutionHookProvider,
+            ObjectProvider<ApprovalExecutionHook> approvalExecutionHookProvider
     ) {
         this.runStubRepository = runStubRepository;
         this.executionRepository = executionRepository;
         this.retryPolicyGuard = retryPolicyGuard;
         this.toolAuthorizationService = toolAuthorizationService;
+        this.scopePolicyGuard = scopePolicyGuard;
         this.executionLoopGuard = executionLoopGuard;
         this.validator = validator;
         this.transactionTemplate = transactionTemplate;
         this.jsonMapper = jsonMapper;
         this.toolExecutionHook = toolExecutionHookProvider.getIfAvailable();
+        this.approvalExecutionHookProvider = approvalExecutionHookProvider;
     }
 
     public <R, T> ToolResult<T> execute(
@@ -140,6 +146,36 @@ public class ToolExecutionService {
             return new ToolResult.Unauthorized<>(authDecision.reason(), deniedIds.executionId().toString());
         }
 
+        ScopePolicyGuard.ScopeDecision scopeDecision =
+                scopePolicyGuard.checkScope(tenant, descriptor.toolName(), descriptor.riskLevel().name());
+        if (!scopeDecision.allowed()) {
+            ExecutionIds blockedIds = registerPendingExecution(
+                    activeBinding.orElse(null),
+                    companyId,
+                    userId,
+                    descriptor,
+                    idempotencyKey,
+                    sanitizedRequestJson,
+                    AiToolExecution.VerificationStatus.NOT_REQUIRED
+            );
+            finalizeExecution(
+                    blockedIds,
+                    companyId,
+                    descriptor.toolName(),
+                    AiToolExecution.ExecutionStatus.DENIED,
+                    0,
+                    0,
+                    null,
+                    scopeDecision.reason(),
+                    "FAILED"
+            );
+            return new ToolResult.Error<>(
+                    "SCOPE_DRIFT_BLOCKED",
+                    scopeDecision.reason(),
+                    blockedIds.executionId().toString()
+            );
+        }
+
         if (activeBinding.isPresent() && toolExecutionHook != null) {
             ToolExecutionHook.ToolRunBinding binding = activeBinding.get();
             Optional<ToolExecutionHook.ReplayedToolSuccess> replayed = toolExecutionHook.findReplayedSuccess(
@@ -182,6 +218,18 @@ public class ToolExecutionService {
                     "FAILED"
             );
             throw loopEx;
+        }
+
+        ApprovalExecutionHook approvalExecutionHook = approvalExecutionHookProvider.getIfAvailable();
+        if (approvalExecutionHook != null) {
+            approvalExecutionHook.evaluateBeforeExecute(
+                    activeBinding,
+                    companyId,
+                    userId,
+                    descriptor,
+                    sanitizedRequestJson,
+                    idempotencyKey
+            );
         }
 
         AiToolExecution.VerificationStatus initialVerification = descriptor.riskLevel() == ToolRiskLevel.READ_ONLY

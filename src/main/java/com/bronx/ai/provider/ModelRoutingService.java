@@ -1,12 +1,17 @@
 package com.bronx.ai.provider;
 
+import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallAdvisor;
 import org.springframework.ai.chat.client.advisor.api.CallAdvisor;
 import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.model.tool.DefaultToolCallingManager;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +29,8 @@ public class ModelRoutingService {
     private final ObjectProvider<ChatModel> chatModelProvider;
     private final AiModelConfigRepository modelConfigRepository;
     private final BronxAiProviderProperties providerProperties;
+    private final ToolExecutionExceptionProcessor toolExecutionExceptionProcessor;
+    private final ObservationRegistry observationRegistry;
 
     public ModelRoutingService(
             ObjectProvider<ChatModel> chatModelProvider,
@@ -33,6 +40,29 @@ public class ModelRoutingService {
         this.chatModelProvider = chatModelProvider;
         this.modelConfigRepository = modelConfigRepository;
         this.providerProperties = providerProperties;
+        this.toolExecutionExceptionProcessor = null;
+        this.observationRegistry = ObservationRegistry.NOOP;
+    }
+
+    @Autowired
+    public ModelRoutingService(
+            ObjectProvider<ChatModel> chatModelProvider,
+            AiModelConfigRepository modelConfigRepository,
+            BronxAiProviderProperties providerProperties,
+            ObjectProvider<ToolExecutionExceptionProcessor> toolExecutionExceptionProcessorProvider,
+            ObjectProvider<ObservationRegistry> observationRegistryProvider
+    ) {
+        this.chatModelProvider = chatModelProvider;
+        this.modelConfigRepository = modelConfigRepository;
+        this.providerProperties = providerProperties;
+        this.toolExecutionExceptionProcessor =
+                toolExecutionExceptionProcessorProvider != null
+                        ? toolExecutionExceptionProcessorProvider.getIfAvailable()
+                        : null;
+        this.observationRegistry =
+                observationRegistryProvider != null
+                        ? observationRegistryProvider.getIfAvailable(() -> ObservationRegistry.NOOP)
+                        : ObservationRegistry.NOOP;
     }
 
     public record ResolvedChatRoute(
@@ -108,8 +138,22 @@ public class ModelRoutingService {
         if (toolCallbacks != null && !toolCallbacks.isEmpty()) {
             optionsBuilder.toolCallbacks(toolCallbacks);
         }
-        ChatClient.Builder builder = ChatClient.builder(chatModel)
-                .defaultOptions(optionsBuilder);
+        ChatClient.Builder builder;
+        if (toolExecutionExceptionProcessor != null) {
+            ToolCallingManager toolCallingManager = DefaultToolCallingManager.builder()
+                    .observationRegistry(observationRegistry)
+                    .toolExecutionExceptionProcessor(toolExecutionExceptionProcessor)
+                    .build();
+            builder = ChatClient.builder(
+                    chatModel,
+                    observationRegistry,
+                    null,
+                    null,
+                    ToolCallAdvisor.builder().toolCallingManager(toolCallingManager));
+        } else {
+            builder = ChatClient.builder(chatModel);
+        }
+        builder.defaultOptions(optionsBuilder);
         if (advisors != null && !advisors.isEmpty()) {
             builder.defaultAdvisors(advisors.toArray(CallAdvisor[]::new));
         }

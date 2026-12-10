@@ -91,14 +91,14 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `REVIEW` | `COMPLETED`
   - [x] `ExecutionLoopGuard` + `RunBudgetTracker` (`maxToolIterations`, `maxToolCallsPerRun`, canonical sorted-JSON SHA-256 `maxDuplicateCalls`, `maxTokenBudgetPerRun`, wall-clock `maxRunDurationSeconds`), `AgentCheckpointAdvisor` & `ToolExecutionService` integration (`CANCELLED` executions + `LOOP_GUARD_TRIGGERED` audit + `FAILED` explainable termination), `UsageTrackingService` (`ai_usage_records` + `GET /api/v1/usage`), and `73/73` passing tests.
 
 ### P08-00: Project 08 — Scope Drift
-- **Status**: `TODO`
+- **Status**: `COMPLETED`
 - **Acceptance Criteria**:
-  - [ ] Intent classification, allowed tool policies, plan & scope validation, confirmation on scope shift.
+  - [x] Deterministic `IntentClassifier` + `AgentIntent` + `AgentPlan`, capability attenuation (`AllowedToolPolicy`), fail-closed `PlanValidator`, explicit `confirmScopeChange` confirmation escalation (`SCOPE_ESCALATION_CONFIRMATION_REQUIRED`), runtime `ScopePolicyGuard` inside `ToolExecutionService` (`SCOPE_DRIFT_BLOCKED` / `DENIED`), and `83/83` passing tests (`IntentClassifierAndPlanValidatorTest`, `ScopePolicyGuardTest`, `ScopeDriftIntegrationTest`).
 
 ### P09-00: Project 09 — Bad Escalation
-- **Status**: `TODO`
+- **Status**: `COMPLETED` (`95/95` tests passing; `RiskEscalationServiceTest`, `ApprovalServiceTest`, `ApprovalWorkflowIntegrationTest`)
 - **Acceptance Criteria**:
-  - [ ] Risk & confidence scoring, approval workflow (`ai_approvals`), expiration/rejection/cancellation, no self-approval.
+  - [x] Risk & confidence scoring (`RiskEscalationService`, `ApprovalProperties`), HITL pause-and-resume (`WAITING_APPROVAL` + `202 Accepted` + `resumeApprovedRun`), approval workflow (`ai_approvals`, `/api/v1/approvals`), expiration sweeper (`ApprovalExpirationJob`), rejection/cancellation, and DB + service no-self-approval (`V4__approval_separation_of_duties.sql` + `ApprovalService`).
 
 ### P10-00: Project 10 — Coordination Failure
 - **Status**: `TODO`

@@ -19,6 +19,7 @@ public record AgentRunResponse(
         int toolCallCount,
         String idempotencyKey,
         boolean replayed,
+        UUID pendingApprovalId,
         String answer,
         String provider,
         String model,
