@@ -1,6 +1,6 @@
-# Bronx CRM AI Platform (`crm-ai-agent`)
+# Lukdom AI Platform (`crm-ai-agent`)
 
-Production-oriented, multi-tenant SaaS AI Agent platform built with **Java 25**, **Spring Boot 4.1.3**, **Spring AI 2.0.3**, **PostgreSQL 17 + pgvector**, **Flyway**, and **Redis 7.2**. It integrates with the Bronx CRM backend (`../crm`) over authorized REST APIs and streams verified responses to `../crm-dashboard` over Server-Sent Events (SSE).
+Production-oriented, multi-tenant SaaS AI Agent platform built with **Java 25**, **Spring Boot 4.1.3**, **Spring AI 2.0.3**, **PostgreSQL 17 + pgvector**, **Flyway**, and **Redis 7.2**. It integrates with the Lukdom backend (`../crm`) over authorized REST APIs and streams verified responses to `../crm-dashboard` over Server-Sent Events (SSE).
 
 > 📚 **System Documentation Portal**: For architecture diagrams, runtime SSE flows, Flyway ERD, security controls, and ADRs, see **[`docs/AgentFlow/1.README.md`](docs/AgentFlow/1.README.md)**, **[`docs/CHAT_STREAM_FULL_OPERATIONS.md`](docs/CHAT_STREAM_FULL_OPERATIONS.md)**, and **[`AGENTS.md`](AGENTS.md)**.
 
@@ -215,7 +215,7 @@ All provider credentials, model toggles, and RAG defaults are configured in [`ap
 | `OLLAMA_ENABLED` / `OLLAMA_BASE_URL` | `false` / `http://localhost:11434` | Optional Ollama toggle (`false` by default) and endpoint |
 | `RAG_MIN_SIMILARITY` | `0.45` | Minimum cosine similarity (tuned for cross-lingual Khmer/English search) |
 | `JWT_PUBLIC_KEY` / `JWT_ISSUER` | *(empty)* / `crm-app` | Base64 RSA public key & issuer matching `../crm` |
-| `CRM_API_BASE_URL` | `http://localhost:8090/api` | Bronx CRM REST API base URL |
+| `CRM_API_BASE_URL` | `http://localhost:8090/api` | Lukdom REST API base URL |
 
 ### Spring Profiles
 
@@ -280,5 +280,5 @@ java -Duser.timezone=UTC -jar target/crm-ai-agent-*.jar
 ### Who Do I Ask for Help?
 
 1. **Architecture, Runtime Flow & Operations**: Review [`docs/CHAT_STREAM_FULL_OPERATIONS.md`](docs/CHAT_STREAM_FULL_OPERATIONS.md), [`docs/MEMORY.md`](docs/MEMORY.md), and [`docs/DECISIONS.md`](docs/DECISIONS.md).
-2. **Codebase Maintainers**: Check recent module contributors via `git log -n 10 --oneline` or contact the **Bronx CRM Platform Engineering** team channel.
+2. **Codebase Maintainers**: Check recent module contributors via `git log -n 10 --oneline` or contact the **Lukdom Platform Engineering** team channel.
 3. **Sibling CRM / Dashboard Integration**: Check read-only reference repositories `../crm` (REST APIs, JWT issuer, domain rules) and `../crm-dashboard` (`lib/api/ai-agent.ts`, `components/ai/`).
