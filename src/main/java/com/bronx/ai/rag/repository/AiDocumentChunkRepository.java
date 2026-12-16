@@ -24,11 +24,19 @@ public interface AiDocumentChunkRepository extends JpaRepository<AiDocumentChunk
     @Query("""
             DELETE FROM AiDocumentChunk c
              WHERE c.document.id = :documentId
-               AND c.companyId   = :companyId
+               AND ((:companyId IS NULL AND c.companyId IS NULL) OR c.companyId = :companyId)
             """)
-    void deleteByDocumentIdAndCompanyId(
+    void deleteByDocumentIdAndScope(
             @Param("documentId") UUID documentId,
-            @Param("companyId") long companyId);
+            @Param("companyId") Long companyId);
 
-    long countByDocumentIdAndCompanyId(UUID documentId, long companyId);
+    @Query("""
+            SELECT COUNT(c)
+              FROM AiDocumentChunk c
+             WHERE c.document.id = :documentId
+               AND ((:companyId IS NULL AND c.companyId IS NULL) OR c.companyId = :companyId)
+            """)
+    long countByDocumentIdAndScope(
+            @Param("documentId") UUID documentId,
+            @Param("companyId") Long companyId);
 }

@@ -52,9 +52,10 @@ public class DocumentController {
             @RequestPart("file") MultipartFile file,
             @RequestParam(value = "title", required = false) String title,
             @RequestParam(value = "sourceRef", required = false) String sourceRef,
-            @RequestParam(value = "metadata", required = false) String metadataJson
+            @RequestParam(value = "metadata", required = false) String metadataJson,
+            @RequestParam(value = "global", defaultValue = "false") boolean global
     ) {
-        DocumentResponse response = documentService.upload(file, title, sourceRef, metadataJson);
+        DocumentResponse response = documentService.upload(file, title, sourceRef, metadataJson, global);
         HttpStatus status = response.deduplicated() ? HttpStatus.OK : HttpStatus.CREATED;
         return ResponseEntity.status(status).body(response);
     }

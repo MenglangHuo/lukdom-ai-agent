@@ -48,8 +48,8 @@ sequenceDiagram
 flowchart TD
     S0["Stage 0: Security & Virtual Thread<br/>BronxJwtAuthFilter -> TraceCorrelationFilter -> Copy 3 ThreadLocals"]
     S1["Stage 1: Idempotency & Two-Lock Fencing<br/>computePayloadHash (SHA-256) -> Redis idempotencyLock -> findOrCreateRun -> Redis runLock"]
-    S2["Stage 2: CONTEXT_RETRIEVAL (No DB TX during HTTP)<br/>EmbeddingService (768-dim) -> pgvector HNSW -> Memory + UiContext -> ContextValidator & ContextCompressor"]
-    S3["Stage 3: PLAN (Deterministic Java, $0 LLM)<br/>IntentClassifier -> PlanValidator (allowedTools) -> ScopeContextHolder -> NEW->PLANNING->EXECUTING"]
+    S2["Stage 2: CONTEXT_RETRIEVAL (No DB TX during HTTP)<br/>KhmerTextNormalizer -> EmbeddingService (768-dim) -> pgvector (>= 0.45) -> ContextValidator & Script-Aware ContextCompressor"]
+    S3["Stage 3: PLAN (Deterministic Java, $0 LLM)<br/>IntentClassifier (EN + Khmer + Mixed) -> PlanValidator (allowedTools) -> ScopeContextHolder -> NEW->PLANNING->EXECUTING"]
     S4{"Mixed Read+Write<br/>without confirmScopeChange?"}
     S4Y["Escalate Confirmation<br/>Audit ESCALATED (0 LLM/CRM calls) -> VERIFYING"]
     S5["Stage 4: LLM_SYNTHESIS (Bounded ReAct Loop)<br/>ModelRoutingService -> ChatClient + AgentCheckpointAdvisor + ToolCallAdvisor -> ToolExecutionService"]
@@ -108,7 +108,7 @@ stateDiagram-v2
 | **HTTP Entry & SSE** | [`AgentController`](../src/main/java/com/bronx/ai/agent/controller/AgentController.java#L57-L63) · [`AgentApplicationService`](../src/main/java/com/bronx/ai/agent/service/AgentApplicationService.java#L73-L116) · [`AgentRunStreamBroker`](../src/main/java/com/bronx/ai/agent/service/AgentRunStreamBroker.java) | Returns `SseEmitter`, copies 3 `ThreadLocal`s into Virtual Thread, pushes progress & terminal events |
 | **Orchestrator & Locks** | [`AgentOrchestrator`](../src/main/java/com/bronx/ai/agent/service/AgentOrchestrator.java) · [`AgentStateMachine`](../src/main/java/com/bronx/ai/agent/service/AgentStateMachine.java) | `payloadHash`, two-lock Redis fencing, CAS state transitions, `openRunContext`, exception handling |
 | **Prep (RAG + Plan)** | [`AgentRunPreparationService`](../src/main/java/com/bronx/ai/agent/service/AgentRunPreparationService.java) | Runs `CONTEXT_RETRIEVAL` and deterministic `PLAN` (with checkpoint replay check) |
-| **RAG & Context** | [`DocumentRetrievalService`](../src/main/java/com/bronx/ai/rag/service/DocumentRetrievalService.java) · [`EmbeddingService`](../src/main/java/com/bronx/ai/rag/service/EmbeddingService.java) · [`ContextBuilder`](../src/main/java/com/bronx/ai/context/service/ContextBuilder.java) · [`ContextValidator`](../src/main/java/com/bronx/ai/context/service/ContextValidator.java) | Embeds query (`768`-dim), searches `pgvector`, sanitizes injections, enforces token caps |
+| **RAG & Context** | [`DocumentRetrievalService`](../src/main/java/com/bronx/ai/rag/service/DocumentRetrievalService.java) · [`KhmerTextNormalizer`](../src/main/java/com/bronx/ai/common/util/KhmerTextNormalizer.java) · [`EmbeddingService`](../src/main/java/com/bronx/ai/rag/service/EmbeddingService.java) · [`ContextBuilder`](../src/main/java/com/bronx/ai/context/service/ContextBuilder.java) · [`TokenEstimator`](../src/main/java/com/bronx/ai/context/service/TokenEstimator.java) · [`ContextCompressor`](../src/main/java/com/bronx/ai/context/service/ContextCompressor.java) · [`ContextValidator`](../src/main/java/com/bronx/ai/context/service/ContextValidator.java) | Normalizes Khmer/EN Unicode, embeds query (`768`-dim), searches `pgvector` (`>= 0.45`), sanitizes injections, estimates script-aware tokens, and truncates safely |
 | **Planner & Scope** | [`IntentClassifier`](../src/main/java/com/bronx/ai/agent/service/planner/IntentClassifier.java) · [`PlanValidator`](../src/main/java/com/bronx/ai/agent/service/planner/PlanValidator.java) · [`ScopePolicyGuard`](../src/main/java/com/bronx/ai/reliability/service/ScopePolicyGuard.java) | Classifies intent without LLM, strips disallowed tools (`READ_ONLY` vs write), flags mixed scope |
 | **Provider & ReAct** | [`ModelRoutingService`](../src/main/java/com/bronx/ai/provider/service/ModelRoutingService.java) · [`ProviderClientRegistry`](../src/main/java/com/bronx/ai/provider/service/ProviderClientRegistry.java) · [`AgentLlmExecutionService`](../src/main/java/com/bronx/ai/agent/service/AgentLlmExecutionService.java) · [`AgentCheckpointAdvisor`](../src/main/java/com/bronx/ai/agent/service/context/AgentCheckpointAdvisor.java) | Selects model route, wires `ToolCallAdvisor` + `ToolExecutionExceptionProcessor`, tracks tokens/iterations |
 | **Tool Gates** | [`ToolExecutionService`](../src/main/java/com/bronx/ai/tools/service/ToolExecutionService.java) · [`ExecutionLoopGuard`](../src/main/java/com/bronx/ai/reliability/service/ExecutionLoopGuard.java) | Enforces 8 runtime gates (RBAC, cross-user, scope, replay, loop SHA-256, HITL, Redis write lock, retries) |
@@ -176,11 +176,11 @@ stateDiagram-v2
 
 1. **Checkpoint Skip**: `checkpointService.findCompletedStep(runId, companyId, CONTEXT_RETRIEVAL)` returns immediately if already completed during a previous crash/resume.
 2. **Chunking vs. Embedding vs. Search (Why They Differ)**:
-   - **Chunking (`ChunkingService`)** only runs when an admin **uploads a document** (`1200` chars, `120` overlap)—never during chat.
-   - **Query Embedding (`EmbeddingService.embedAsVectorLiteral`)**: During chat, the user's `query` is embedded using the **exact same `768`-dim embedding model** (e.g. `gemini-embedding-001`) as stored document chunks.
+   - **Chunking (`ChunkingService`)** only runs when an admin **uploads a document** (`1200` chars EN, tightened 60% for Khmer-heavy docs; splits on `។`, `៕`, `៖`, `\u200B`, `. `, `\n` using `BreakIterator` so Khmer `coeng` subscripts/vowels are never split)—never during chat.
+   - **Query Normalization & Embedding (`KhmerTextNormalizer` + `EmbeddingService.embedAsVectorLiteral`)**: During chat, `query` passes through `KhmerTextNormalizer.normalizeForMatching(...)` (NFC + NBSP + zero-width space cleanup) and is embedded using the **exact same `768`-dim embedding model** (e.g. `gemini-embedding-001`) as stored document chunks.
    - **Vector Search (`DocumentVectorStore.searchSimilar`)**: Runs native SQL against `ai_document_chunks` joined with `ai_documents`:
-     - `WHERE c.company_id = :companyId AND d.status = 'ACTIVE'`
-     - Cosine similarity `1 - (c.embedding <=> :queryVector::vector) >= 0.55` (`minSimilarity`), limited to `topK` (`5`, clamped `1..20`).
+     - `WHERE (c.company_id = :companyId OR c.company_id IS NULL) AND d.company_id IS NOT DISTINCT FROM c.company_id AND d.status = 'ACTIVE'`
+     - Cosine similarity `1 - (c.embedding <=> :queryVector::vector) >= 0.45` (default `minSimilarity`, tuned for cross-lingual Khmer/English retrieval), limited to `topK` (`5`, clamped `1..20`); chunks carry `scope=COMPANY` or `scope=GLOBAL` (`COMPANY` overrides `GLOBAL`).
 3. **Memory & Dashboard UI Hint**:
    - `MemoryService` loads active non-expired `USER_PREFERENCE`, `COMPANY`, and `CONVERSATION_SUMMARY` rows (`ai_memories`).
    - `UiContext` (`route`, `entityType`, `entityId`) is formatted as an untrusted advisory note (e.g. `route=/orders/42`).
@@ -192,10 +192,10 @@ stateDiagram-v2
      4. `DELIMITER_BREAKOUT` (`</untrusted_context>`, `<user_query>`, `<system>`)
      5. `CROSS_TENANT_PROBE` (*"switch company_id"*, *"drop table"*)
    - Escapes boundary tags (`[escaped-context-tag]`, `[escaped-query-tag]`, `[escaped-token]`) and records warning codes in `injectionWarnings`.
-5. **Token Budgeting & Prompt Assembly (`ContextCompressor` + `ContextBuilder`)**:
-   - Deduplicates chunks and trims sections to `ContextPolicy` token caps (`maxSystemTokens`, `maxRagTokens`, `maxMemoryTokens`, `maxUserQueryTokens`, `maxTotalTokens`).
+5. **Script-Aware Token Budgeting & Prompt Assembly (`TokenEstimator` + `ContextCompressor` + `ContextBuilder`)**:
+   - `TokenEstimator` weights Khmer code points at `1.35` tokens/char vs `0.25` tokens/char for Latin/ASCII; `ContextCompressor` deduplicates chunks (`maxRagTokens` up to `2500`) and truncates at grapheme-safe Khmer/English sentence boundaries (`ContextPolicy`).
    - Renders two strings:
-     - **`systemPrompt`**: `prompts/agent-system.st` + server-enforced `VERIFIED CALLER ACCESS SCOPE` (`company_id`, `user_id`, `access_scope = COMPANY_ADMIN_OR_SYSTEM_ADMIN | PERSONAL_USER`).
+     - **`systemPrompt`**: `prompts/agent-system.st` (including bilingual rule #9: respond in `<user_query>`'s language—natural Khmer for Khmer/mixed queries—while preserving untranslatable English CRM identifiers/terms like `SKU`, `VAT`, `Order`, `Invoice`, `DRAFT`/`PENDING`/`PAID`/`VOID`, `USD`/`KHR`) + server-enforced `VERIFIED CALLER ACCESS SCOPE` (`company_id`, `user_id`, `access_scope = COMPANY_ADMIN_OR_SYSTEM_ADMIN | PERSONAL_USER`).
      - **`userPrompt`**: `prompts/rag-user.st`:
        ```xml
        Reference documents retrieved for company_id={{companyId}}:
@@ -219,9 +219,9 @@ stateDiagram-v2
 **Call Chain**: `AgentRunPreparationService.resolveOrExecutePlanStep` → `IntentClassifier.classify` → `PlanValidator.buildAndValidate`
 
 1. **Sentence Filtering (`IntentClassifier.extractCommandText`)**:
-   - Strips hypothetical/policy sentences (`assume ...`, `how to ...`, `what is the policy ...`, `can a user ...`) and historical attribution clauses (*"orders that my account did create..."* when no explicit target command follows) so questions about rules aren't misclassified as write commands.
-2. **Intent Classification**:
-   - Evaluates `FINANCIAL_WRITE_PATTERN`, `ORDER_WRITE_PATTERN`, `ANALYTICS_SIGNALS`, and `READ_CRM_SIGNALS` into one of:
+   - Normalizes query via `KhmerTextNormalizer.normalizeForMatching(...)`, splits on English and Khmer sentence terminators (`[.;!?។៕]+`), and strips hypothetical/policy questions (`assume ...`, `how to ...`, `what is the policy ...`, `តើគោលការណ៍...`, `របៀប...`, `តើអតិថិជន...`) plus historical attribution clauses (*"orders that my account did create..."*) so questions about rules aren't misclassified as write commands.
+2. **Intent Classification (English + Khmer + Mixed Code-Switching)**:
+   - Evaluates bilingual `FINANCIAL_WRITE_PATTERN`, `ORDER_WRITE_PATTERN`, `ANALYTICS_SIGNALS`, and `READ_CRM_SIGNALS` (supporting formal and spoken Khmer such as `ឆែក`, `កុម្ម៉ង់`/`កម្ម៉ង់`, `តម្លៃ`, `បង្កើត`, `កត់ត្រា`, `លក់បាន`, `ជិតអស់ស្តុក`) into:
      - `GENERAL_CHAT`, `CRM_QA`, `ANALYTICS_REPORTING`, `ORDER_MUTATION`, `FINANCIAL_MUTATION`.
    - **Mixed Read+Write Guard**: If `hasAnalytics && (hasFinancialWrite || hasOrderWrite) && !confirmScopeChange`, returns `ANALYTICS_REPORTING` with `confirmationRequired = true`.
 3. **Tool Allowlist (`PlanValidator.buildAndValidate`)**:
@@ -304,8 +304,8 @@ stateDiagram-v2
 |---|---|
 | SSE hangs or closes before terminal event | [`AgentApplicationService.streamRun`](../src/main/java/com/bronx/ai/agent/service/AgentApplicationService.java#L73-L116) · [`AgentRunStreamBroker`](../src/main/java/com/bronx/ai/agent/service/AgentRunStreamBroker.java) · [`ai-agent.ts`](../../crm-dashboard/lib/api/ai-agent.ts#L383-L460) |
 | Duplicate request returns `409` or replays old answer | [`AgentOrchestrator.computePayloadHash`](../src/main/java/com/bronx/ai/agent/service/AgentOrchestrator.java#L479-L504) · [`AgentStateMachine.findOrCreateRun`](../src/main/java/com/bronx/ai/agent/service/AgentStateMachine.java#L53-L94) |
-| RAG returns 0 chunks or wrong tenant docs | [`DocumentRetrievalService.retrieve`](../src/main/java/com/bronx/ai/rag/service/DocumentRetrievalService.java#L43-L66) · [`DocumentVectorStore`](../src/main/java/com/bronx/ai/rag/service/DocumentVectorStore.java) |
-| Prompt injection warning or truncated prompt | [`ContextBuilder`](../src/main/java/com/bronx/ai/context/service/ContextBuilder.java) · [`ContextValidator`](../src/main/java/com/bronx/ai/context/service/ContextValidator.java) · [`ContextCompressor`](../src/main/java/com/bronx/ai/context/service/ContextCompressor.java) |
+| RAG returns 0 chunks or wrong tenant docs / Khmer PDF issue | [`DocumentRetrievalService.retrieve`](../src/main/java/com/bronx/ai/rag/service/DocumentRetrievalService.java) · [`DocumentVectorStore`](../src/main/java/com/bronx/ai/rag/service/DocumentVectorStore.java) · [`KhmerTextNormalizer`](../src/main/java/com/bronx/ai/common/util/KhmerTextNormalizer.java) · [`DocumentTextExtractor`](../src/main/java/com/bronx/ai/rag/service/DocumentTextExtractor.java) |
+| Prompt injection warning or truncated Khmer/EN prompt | [`ContextBuilder`](../src/main/java/com/bronx/ai/context/service/ContextBuilder.java) · [`TokenEstimator`](../src/main/java/com/bronx/ai/context/service/TokenEstimator.java) · [`ContextValidator`](../src/main/java/com/bronx/ai/context/service/ContextValidator.java) · [`ContextCompressor`](../src/main/java/com/bronx/ai/context/service/ContextCompressor.java) |
 | AI asks confirmation or hides write tools | [`IntentClassifier`](../src/main/java/com/bronx/ai/agent/service/planner/IntentClassifier.java) · [`PlanValidator`](../src/main/java/com/bronx/ai/agent/service/planner/PlanValidator.java) · [`ScopePolicyGuard`](../src/main/java/com/bronx/ai/reliability/service/ScopePolicyGuard.java) |
 | Wrong LLM model/provider or failover issue | [`ModelRoutingService`](../src/main/java/com/bronx/ai/provider/service/ModelRoutingService.java) · [`ProviderClientRegistry`](../src/main/java/com/bronx/ai/provider/service/ProviderClientRegistry.java) · [`AgentLlmExecutionService`](../src/main/java/com/bronx/ai/agent/service/AgentLlmExecutionService.java#L100-L129) |
 | Tool denied, looped, locked, or paused for approval | [`ToolExecutionService.execute`](../src/main/java/com/bronx/ai/tools/service/ToolExecutionService.java#L107-L328) · [`ExecutionLoopGuard`](../src/main/java/com/bronx/ai/reliability/service/ExecutionLoopGuard.java) |

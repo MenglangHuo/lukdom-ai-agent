@@ -1,25 +1,39 @@
 package com.bronx.ai.context.service;
 
+import com.bronx.ai.common.util.KhmerTextNormalizer;
 import org.springframework.stereotype.Component;
 
 /**
- * Deterministic token count estimator for prompt budgeting.
+ * Deterministic script-aware token count estimator for prompt budgeting.
  *
- * <p>Uses a conservative character-to-token ratio ({@code ceil(chars / 4.0)}) plus
- * per-block framing overhead so context windows are never silently exceeded even
- * before provider-specific tokenizers are invoked.</p>
+ * <p>Uses {@code 0.25} tokens/char ({@code chars / 4.0}) for Latin/ASCII text and a
+ * conservative {@code 1.35} tokens/char multiplier for Khmer Unicode characters
+ * ({@code U+1780..U+17FF}, {@code U+19E0..U+19FF}) plus per-block framing overhead so
+ * mixed Khmer+English prompts never silently exceed model context windows.</p>
  */
 @Component
 public class TokenEstimator {
 
-    private static final double CHARS_PER_TOKEN = 4.0d;
+    private static final double DEFAULT_TOKENS_PER_CHAR = 0.25d;
+    private static final double KHMER_TOKENS_PER_CHAR = 1.35d;
     private static final int BLOCK_FRAMING_OVERHEAD_TOKENS = 8;
 
     public int estimateTokens(String text) {
         if (text == null || text.isEmpty()) {
             return 0;
         }
-        return (int) Math.ceil(text.length() / CHARS_PER_TOKEN);
+        double estimated = 0.0d;
+        for (int i = 0; i < text.length(); ) {
+            int cp = Character.codePointAt(text, i);
+            int charCount = Character.charCount(cp);
+            if (cp != '\u200B') {
+                estimated += KhmerTextNormalizer.isKhmerCodePoint(cp)
+                        ? KHMER_TOKENS_PER_CHAR * charCount
+                        : DEFAULT_TOKENS_PER_CHAR * charCount;
+            }
+            i += charCount;
+        }
+        return (int) Math.ceil(estimated);
     }
 
     public int estimateChunkBlockTokens(String content, Integer precomputedTokens) {

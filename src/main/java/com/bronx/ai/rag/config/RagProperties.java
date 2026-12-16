@@ -32,8 +32,8 @@ public record RagProperties(
         if (defaultTopK <= 0) defaultTopK = 5;
         if (maxTopK <= 0) maxTopK = 20;
         if (defaultTopK > maxTopK) defaultTopK = maxTopK;
-        if (minSimilarityScore < 0.0 || minSimilarityScore > 1.0) minSimilarityScore = 0.55;
+        if (minSimilarityScore < 0.0 || minSimilarityScore > 1.0) minSimilarityScore = 0.45;
         if (maxContextTokens <= 0) maxContextTokens = 4000;
-        if (maxRagContextTokens <= 0) maxRagContextTokens = 2000;
+        if (maxRagContextTokens <= 0) maxRagContextTokens = 2500;
     }
 }

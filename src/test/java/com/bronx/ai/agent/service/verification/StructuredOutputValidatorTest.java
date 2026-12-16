@@ -87,5 +87,27 @@ class StructuredOutputValidatorTest {
                 .contains("`Available = Physical - Reserved`");
     }
 
+    @Test
+    void preservesKhmerPunctuationAndUntranslatedEnglishTermsInCitations() {
+        java.util.UUID docId = java.util.UUID.fromString("307a50c1-8ade-4271-ba51-207b9c5b37bb");
+        com.bronx.ai.context.service.ContextBuilder.Citation citation =
+                new com.bronx.ai.context.service.ContextBuilder.Citation(
+                        docId,
+                        java.util.UUID.randomUUID(),
+                        "01-គោលការណ៍-Credit-Limit.docx",
+                        0,
+                        0.89);
+
+        String raw =
+                "អតិថិជនអាចប្រើ `SKU-100` ជាមួយ status `PENDING` ។ [doc:307a50c1-8ade-4271-ba51-207b9c5b37bb#chunkIndex=0]";
+        String formatted = validator.formatFinalAnswer(raw, java.util.List.of(citation));
+
+        assertThat(formatted)
+                .contains("`SKU-100`")
+                .contains("`PENDING`")
+                .contains("។")
+                .contains("*(គោលការណ៍ Credit Limit §1)*");
+    }
+
     record SampleOrderSummary(@Min(1) long orderId, @NotBlank String status) {}
 }

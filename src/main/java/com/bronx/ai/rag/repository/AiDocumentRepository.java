@@ -16,48 +16,53 @@ import java.util.UUID;
 /**
  * Spring Data JPA repository for {@link AiDocument}.
  *
- * <p>All query methods that accept {@code companyId} enforce tenant isolation at the
- * query level — never rely solely on application-layer filtering.</p>
+ * <p>Supports tenant-isolated documents ({@code company_id = :companyId}) and shared
+ * platform-global baseline documents ({@code company_id IS NULL}).</p>
  */
 @Repository
 public interface AiDocumentRepository extends JpaRepository<AiDocument, UUID> {
 
-    /**
-     * Fetch a document by its primary key <em>and</em> tenant guard.
-     * Returns {@link Optional#empty()} when the id exists but belongs to a different tenant.
-     */
-    Optional<AiDocument> findByIdAndCompanyId(UUID id, long companyId);
+    Optional<AiDocument> findByIdAndCompanyId(UUID id, Long companyId);
 
-    /**
-     * Duplicate-detection: find an existing document by its content fingerprint within a tenant.
-     */
-    Optional<AiDocument> findByCompanyIdAndContentHash(long companyId, String contentHash);
+    Optional<AiDocument> findByIdAndCompanyIdIsNull(UUID id);
 
-    /**
-     * Paginated listing of documents filtered by tenant and processing status.
-     */
-    Page<AiDocument> findByCompanyIdAndStatus(
-            long companyId,
-            AiDocument.DocumentStatus status,
+    @Query("""
+            SELECT d
+              FROM AiDocument d
+             WHERE d.id = :id
+               AND (d.companyId = :companyId OR d.companyId IS NULL)
+            """)
+    Optional<AiDocument> findByIdAccessibleToCompany(
+            @Param("id") UUID id,
+            @Param("companyId") long companyId);
+
+    Optional<AiDocument> findByCompanyIdAndContentHash(Long companyId, String contentHash);
+
+    Optional<AiDocument> findByCompanyIdIsNullAndContentHash(String contentHash);
+
+    @Query("""
+            SELECT d
+              FROM AiDocument d
+             WHERE d.status = :status
+               AND (d.companyId = :companyId OR d.companyId IS NULL)
+             ORDER BY CASE WHEN d.companyId IS NULL THEN 1 ELSE 0 END ASC, d.updatedAt DESC
+            """)
+    Page<AiDocument> findGlobalOrCompanyByStatus(
+            @Param("companyId") long companyId,
+            @Param("status") AiDocument.DocumentStatus status,
             Pageable pageable);
 
-    /**
-     * Atomic status transition that also stamps {@code updated_at}.
-     * Must be called inside an active transaction (caller is responsible).
-     *
-     * @return number of rows affected (0 if the document does not belong to the tenant)
-     */
     @Modifying
     @Query("""
             UPDATE AiDocument d
                SET d.status    = :status,
                    d.updatedAt = :now
              WHERE d.id        = :id
-               AND d.companyId = :companyId
+               AND ((:companyId IS NULL AND d.companyId IS NULL) OR d.companyId = :companyId)
             """)
     int updateStatus(
             @Param("id") UUID id,
-            @Param("companyId") long companyId,
+            @Param("companyId") Long companyId,
             @Param("status") AiDocument.DocumentStatus status,
             @Param("now") Instant now);
 }

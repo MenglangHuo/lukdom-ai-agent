@@ -149,7 +149,8 @@ public class ContextBuilder {
                         validatedChunk.sanitizedText(),
                         chunk.tokenCount(),
                         chunk.similarityScore(),
-                        chunk.metadata()
+                        chunk.metadata(),
+                        chunk.global()
                 ));
             }
         }
@@ -168,9 +169,10 @@ public class ContextBuilder {
                 }
                 contextBlocks.append(String.format(
                         Locale.ROOT,
-                        "[source documentId=%s chunkIndex=%d title=\"%s\" similarity=%.3f]%n%s%n[/source]",
+                        "[source documentId=%s chunkIndex=%d scope=%s title=\"%s\" similarity=%.3f]%n%s%n[/source]",
                         chunk.documentId(),
                         chunk.chunkIndex(),
+                        chunk.global() ? "GLOBAL" : "COMPANY",
                         chunk.documentTitle().replace("\"", "'"),
                         chunk.similarityScore(),
                         chunk.content()

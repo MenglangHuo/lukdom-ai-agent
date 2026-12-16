@@ -39,8 +39,8 @@ public class AiDocumentChunk {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "company_id", nullable = false, updatable = false)
-    private long companyId;
+    @Column(name = "company_id", updatable = false)
+    private Long companyId;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "document_id", nullable = false, updatable = false)
@@ -65,7 +65,7 @@ public class AiDocumentChunk {
     protected AiDocumentChunk() {}
 
     public AiDocumentChunk(
-            long companyId,
+            Long companyId,
             AiDocument document,
             int chunkIndex,
             String content,
@@ -91,8 +91,12 @@ public class AiDocumentChunk {
         return id;
     }
 
-    public long getCompanyId() {
+    public Long getCompanyId() {
         return companyId;
+    }
+
+    public boolean isGlobal() {
+        return companyId == null;
     }
 
     public AiDocument getDocument() {

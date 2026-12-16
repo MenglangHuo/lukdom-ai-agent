@@ -59,7 +59,18 @@ public class DocumentApplicationService {
             String sourceRef,
             String metadataJson
     ) {
-        DocumentIngestionService.IngestCommand command = buildCommandFromFile(file, title, sourceRef, metadataJson);
+        return upload(file, title, sourceRef, metadataJson, false);
+    }
+
+    public DocumentResponse upload(
+            MultipartFile file,
+            String title,
+            String sourceRef,
+            String metadataJson,
+            boolean global
+    ) {
+        DocumentIngestionService.IngestCommand command =
+                buildCommandFromFile(file, title, sourceRef, metadataJson, global);
         return DocumentResponse.from(ingestionService.ingest(command));
     }
 
@@ -74,7 +85,8 @@ public class DocumentApplicationService {
             String sourceRef,
             String metadataJson
     ) {
-        DocumentIngestionService.IngestCommand command = buildCommandFromFile(file, title, sourceRef, metadataJson);
+        DocumentIngestionService.IngestCommand command =
+                buildCommandFromFile(file, title, sourceRef, metadataJson, false);
         return DocumentResponse.from(ingestionService.updateDocument(id, command));
     }
 
@@ -144,7 +156,8 @@ public class DocumentApplicationService {
                 request.sourceType(),
                 request.sourceRef(),
                 request.content(),
-                request.metadata()
+                request.metadata(),
+                request.isGlobalScope()
         );
     }
 
@@ -152,7 +165,8 @@ public class DocumentApplicationService {
             MultipartFile file,
             String title,
             String sourceRef,
-            String metadataJson
+            String metadataJson,
+            boolean global
     ) {
         Map<String, Object> metadata = ingestionService.parseOptionalMetadataJson(metadataJson);
         DocumentTextExtractor.ExtractedFile extracted = textExtractor.extract(file, title);
@@ -164,7 +178,8 @@ public class DocumentApplicationService {
                 extracted.sourceType(),
                 resolvedRef,
                 extracted.extractedText(),
-                metadata
+                metadata,
+                global
         );
     }
 }

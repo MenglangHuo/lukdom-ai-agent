@@ -65,6 +65,10 @@ public record TenantContext(
         return permissions.contains(permission);
     }
 
+    public boolean isSystemAdmin() {
+        return permissions.contains("ROLE_SYSTEM_ADMIN") || permissions.contains("SYSTEM_ADMIN");
+    }
+
     public boolean isCompanyAdmin() {
         for (String authority : permissions) {
             if (authority != null && COMPANY_ADMIN_ROLES.contains(authority.toUpperCase(Locale.ROOT))) {

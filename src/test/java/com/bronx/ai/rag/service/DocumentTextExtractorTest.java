@@ -57,6 +57,27 @@ class DocumentTextExtractorTest {
     }
 
     @Test
+    void extractsAndNormalizesKhmerMixedDocxPolicyUpload() throws Exception {
+        byte[] docxBytes = createDocx(
+                "គោលការណ៍\u200B\u200Bសងប្រាក់ (Refund Policy): សម្រាប់ SKU-200 ត្រូវ\u00A0មាន Invoice ដើម។");
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "គោលការណ៍សងប្រាក់.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                docxBytes
+        );
+
+        DocumentTextExtractor.ExtractedFile result = extractor.extract(file, null);
+
+        assertThat(result.sourceType()).isEqualTo(AiDocument.DocumentSourceType.DOCX);
+        assertThat(result.resolvedTitle()).isEqualTo("គោលការណ៍សងប្រាក់");
+        assertThat(result.extractedText())
+                .contains("គោលការណ៍\u200Bសងប្រាក់ (Refund Policy)")
+                .doesNotContain("\u200B\u200B")
+                .doesNotContain("\u00A0");
+    }
+
+    @Test
     void rejectsEmptyUnsupportedOrBlankFiles() {
         MockMultipartFile empty = new MockMultipartFile("file", "empty.pdf", "application/pdf", new byte[0]);
         assertThatThrownBy(() -> extractor.extract(empty, null))

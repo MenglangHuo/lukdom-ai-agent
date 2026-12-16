@@ -87,7 +87,7 @@ public class ModelConfigApplicationService {
     public ModelConfigResponse upsertDefaultRoute(UpsertDefaultModelRequest request) {
         TenantContext tenant = TenantContextHolder.get();
         if (request.platformDefault()) {
-            if (!isSystemAdmin(tenant)) {
+            if (!tenant.isSystemAdmin()) {
                 throw new AccessDeniedException("Only SYSTEM_ADMIN can modify platform-wide model defaults");
             }
         } else if (!tenant.isCompanyAdminOrHasPermission("MODEL_CONFIG:WRITE")) {
@@ -149,7 +149,7 @@ public class ModelConfigApplicationService {
                 .orElseThrow(() -> new ResourceNotFoundException("Model config not found: " + configId));
 
         if (config.getCompanyId() == null) {
-            if (!isSystemAdmin(tenant)) {
+            if (!tenant.isSystemAdmin()) {
                 throw new AccessDeniedException("Only SYSTEM_ADMIN can delete platform default configs");
             }
         } else if (!config.getCompanyId().equals(tenant.companyId())) {
@@ -178,9 +178,5 @@ public class ModelConfigApplicationService {
             throw new IllegalArgumentException(
                     "Anthropic does not provide an embedding API; choose OPENAI, GEMINI, or OLLAMA");
         }
-    }
-
-    private static boolean isSystemAdmin(TenantContext tenant) {
-        return tenant.hasPermission("ROLE_SYSTEM_ADMIN") || tenant.hasPermission("SYSTEM_ADMIN");
     }
 }

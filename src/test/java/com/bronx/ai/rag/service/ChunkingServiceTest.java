@@ -46,4 +46,19 @@ class ChunkingServiceTest {
         List<String> chunks = chunkingService.chunk(text, 100, 95);
         assertThat(chunks).isNotEmpty();
     }
+
+    @Test
+    void chunksKhmerAndMixedPoliciesAtKhmerDelimitersWithoutSplittingCoengClusters() {
+        String khmerSentence = "អតិថិជន VIP អាចទទួលបាន Credit Limit ខ្ពស់ជាងធម្មតាសម្រាប់ SKU-100 និង Invoice ប្រចាំខែ។ ";
+        String doc = khmerSentence.repeat(18);
+
+        List<String> chunks = chunkingService.chunk(doc);
+
+        assertThat(chunks.size()).isGreaterThan(2);
+        assertThat(chunks).allSatisfy(chunk -> {
+            assertThat(chunk).isNotBlank();
+            assertThat(chunk.charAt(0)).isNotEqualTo('\u17D2');
+            assertThat(chunk.charAt(chunk.length() - 1)).isNotEqualTo('\u17D2');
+        });
+    }
 }
