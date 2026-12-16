@@ -30,7 +30,7 @@ description: >-
 3. Confirm `flyway_schema_history` records `success = true` with zero checksum mismatches.
 
 ## 4. Documentation Update
-Update `DATABASE.md` in the same task:
+Update `docs/DATABASE.md` in the same task:
 - Mermaid ERD
 - Table specification, constraints, and indexes
 - Migration History table

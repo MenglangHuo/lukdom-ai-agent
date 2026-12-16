@@ -1,15 +1,15 @@
 package com.bronx.ai.tools;
 
-import com.bronx.ai.security.CallerTokenHolder;
-import com.bronx.ai.security.TenantContext;
-import com.bronx.ai.security.TenantContextHolder;
-import com.bronx.ai.tools.audit.AiToolExecution;
-import com.bronx.ai.tools.audit.AiToolExecutionRepository;
-import com.bronx.ai.tools.customer.CustomerTools;
-import com.bronx.ai.tools.invoice.InvoiceTools;
-import com.bronx.ai.tools.order.OrderTools;
-import com.bronx.ai.tools.payment.PaymentTools;
-import com.bronx.ai.tools.product.ProductTools;
+import com.bronx.ai.security.context.CallerTokenHolder;
+import com.bronx.ai.security.dto.TenantContext;
+import com.bronx.ai.security.context.TenantContextHolder;
+import com.bronx.ai.tools.entity.AiToolExecution;
+import com.bronx.ai.tools.repository.AiToolExecutionRepository;
+import com.bronx.ai.tools.service.crm.CustomerTools;
+import com.bronx.ai.tools.service.crm.InvoiceTools;
+import com.bronx.ai.tools.service.crm.OrderTools;
+import com.bronx.ai.tools.service.crm.PaymentTools;
+import com.bronx.ai.tools.service.crm.ProductTools;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -57,6 +57,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import com.bronx.ai.tools.dto.ToolResult;
+import com.bronx.ai.tools.enums.ToolRiskLevel;
+import com.bronx.ai.tools.service.ToolRegistry;
 
 /**
  * Failure-injection, resilience, audit logging, and tenant-isolation tests

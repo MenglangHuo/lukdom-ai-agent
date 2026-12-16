@@ -1,10 +1,10 @@
 package com.bronx.ai.memory;
 
-import com.bronx.ai.agent.api.dto.AgentRunResponse;
-import com.bronx.ai.agent.api.dto.SubmitAgentRunRequest;
-import com.bronx.ai.conversation.api.dto.ConversationResponse;
-import com.bronx.ai.memory.api.dto.MemoryResponse;
-import com.bronx.ai.memory.api.dto.UpsertMemoryRequest;
+import com.bronx.ai.agent.dto.AgentRunResponse;
+import com.bronx.ai.agent.dto.SubmitAgentRunRequest;
+import com.bronx.ai.conversation.dto.ConversationResponse;
+import com.bronx.ai.memory.dto.MemoryResponse;
+import com.bronx.ai.memory.dto.UpsertMemoryRequest;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;

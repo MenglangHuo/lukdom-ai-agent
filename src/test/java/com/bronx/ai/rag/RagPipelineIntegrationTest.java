@@ -1,10 +1,10 @@
 package com.bronx.ai.rag;
 
-import com.bronx.ai.rag.api.dto.DocumentResponse;
-import com.bronx.ai.rag.api.dto.IngestDocumentRequest;
-import com.bronx.ai.rag.api.dto.RagSearchRequest;
-import com.bronx.ai.rag.api.dto.RagSearchResponse;
-import com.bronx.ai.rag.domain.AiDocument;
+import com.bronx.ai.rag.dto.DocumentResponse;
+import com.bronx.ai.rag.dto.IngestDocumentRequest;
+import com.bronx.ai.rag.dto.RagSearchRequest;
+import com.bronx.ai.rag.dto.RagSearchResponse;
+import com.bronx.ai.rag.entity.AiDocument;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;

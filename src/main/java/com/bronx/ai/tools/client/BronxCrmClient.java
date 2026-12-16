@@ -1,7 +1,8 @@
 package com.bronx.ai.tools.client;
 
-import com.bronx.ai.reliability.RetryPolicyGuard.TransientFailureException;
-import com.bronx.ai.security.CallerTokenHolder;
+import com.bronx.ai.reliability.service.RetryPolicyGuard.TransientFailureException;
+import com.bronx.ai.security.context.CallerTokenHolder;
+import com.bronx.ai.tools.config.CrmClientProperties;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -59,13 +60,31 @@ public class BronxCrmClient {
             if (token != null) {
                 spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
             }
+            if (com.bronx.ai.security.context.TenantContextHolder.isPresent()) {
+                spec.header(
+                        "X-Company-Id",
+                        String.valueOf(com.bronx.ai.security.context.TenantContextHolder.get().companyId()));
+            }
             return spec.retrieve().body(String.class);
         });
     }
 
     public JsonNode post(String path, Object body, String idempotencyKey) {
+        return executeWithBody(org.springframework.http.HttpMethod.POST, path, body, idempotencyKey);
+    }
+
+    public JsonNode patch(String path, Object body, String idempotencyKey) {
+        return executeWithBody(org.springframework.http.HttpMethod.PATCH, path, body, idempotencyKey);
+    }
+
+    private JsonNode executeWithBody(
+            org.springframework.http.HttpMethod method,
+            String path,
+            Object body,
+            String idempotencyKey
+    ) {
         return execute(() -> {
-            RestClient.RequestBodySpec spec = restClient.post()
+            RestClient.RequestBodySpec spec = restClient.method(method)
                     .uri(path)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON);
@@ -73,10 +92,18 @@ public class BronxCrmClient {
             if (token != null) {
                 spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
             }
+            if (com.bronx.ai.security.context.TenantContextHolder.isPresent()) {
+                spec.header(
+                        "X-Company-Id",
+                        String.valueOf(com.bronx.ai.security.context.TenantContextHolder.get().companyId()));
+            }
             if (idempotencyKey != null && !idempotencyKey.isBlank()) {
                 spec.header(IDEMPOTENCY_HEADER, idempotencyKey.strip());
             }
-            return spec.body(body).retrieve().body(String.class);
+            if (body != null) {
+                spec.body(body);
+            }
+            return spec.retrieve().body(String.class);
         });
     }
 

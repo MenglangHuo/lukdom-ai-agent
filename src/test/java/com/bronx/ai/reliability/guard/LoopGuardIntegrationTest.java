@@ -7,16 +7,16 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 
-import com.bronx.ai.agent.api.dto.AgentRunResponse;
-import com.bronx.ai.agent.api.dto.SubmitAgentRunRequest;
-import com.bronx.ai.agent.domain.AgentRunState;
-import com.bronx.ai.audit.AiAuditLog;
-import com.bronx.ai.audit.AiAuditLogRepository;
-import com.bronx.ai.audit.AuditOutcome;
-import com.bronx.ai.observability.AiUsageRecord;
-import com.bronx.ai.observability.AiUsageRecordRepository;
-import com.bronx.ai.tools.audit.AiToolExecution;
-import com.bronx.ai.tools.audit.AiToolExecutionRepository;
+import com.bronx.ai.agent.dto.AgentRunResponse;
+import com.bronx.ai.agent.dto.SubmitAgentRunRequest;
+import com.bronx.ai.agent.enums.AgentRunState;
+import com.bronx.ai.audit.entity.AiAuditLog;
+import com.bronx.ai.audit.repository.AiAuditLogRepository;
+import com.bronx.ai.audit.enums.AuditOutcome;
+import com.bronx.ai.observability.entity.AiUsageRecord;
+import com.bronx.ai.observability.repository.AiUsageRecordRepository;
+import com.bronx.ai.tools.entity.AiToolExecution;
+import com.bronx.ai.tools.repository.AiToolExecutionRepository;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -67,6 +67,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import com.bronx.ai.reliability.service.ExecutionLoopGuard;
 
 /**
  * End-to-end Testcontainers tests for Project 07 (Looping):

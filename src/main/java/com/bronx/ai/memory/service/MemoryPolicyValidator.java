@@ -1,6 +1,6 @@
 package com.bronx.ai.memory.service;
 
-import com.bronx.ai.memory.domain.MemoryScope;
+import com.bronx.ai.memory.enums.MemoryScope;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;

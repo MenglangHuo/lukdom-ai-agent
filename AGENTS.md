@@ -37,7 +37,7 @@ Never invent dependencies, properties, or framework APIs. Verify against officia
 ## 4. Coding Standards
 
 - Java 25 only (no Kotlin). Use Java `record`s for DTOs and immutable value objects.
-- **No Lombok, MapStruct, LangChain4j, or secondary persistence abstractions** without an approved ADR in `DECISIONS.md`.
+- **No Lombok, MapStruct, LangChain4j, or secondary persistence abstractions** without an approved ADR in `docs/DECISIONS.md`.
 - Constructor injection only (no field injection).
 - Thin controllers; cohesive services; clear DTO vs JPA entity separation.
 - Explicit `@Transactional` boundaries; read-only transactions for queries.
@@ -62,19 +62,19 @@ Never invent dependencies, properties, or framework APIs. Verify against officia
 ## 7. Implementation Workflow
 
 Follow this 8-step lifecycle for every milestone and feature:
-1. **Understand**: Read `AGENTS.md`, `MEMORY.md`, `ROADMAP.md`, `TASKS.md`, and relevant architecture docs; inspect existing code.
+1. **Understand**: Read `AGENTS.md`, `docs/MEMORY.md`, `docs/ROADMAP.md`, and relevant `docs/` architecture docs; inspect existing code.
 2. **Analyze**: Identify dependencies, risks, security implications, and schema impacts.
 3. **Plan**: State objective, design, files to create/modify, migrations, tests, acceptance criteria, and trade-offs before editing code.
 4. **Implement**: Build incrementally, one logical task at a time.
 5. **Verify**: Run `mvn test` / `mvn verify`, Flyway checks, health checks, and relevant integration/security tests.
 6. **Review**: Self-review for bugs, race conditions, tenant leaks, missing indexes, and tech debt.
-7. **Document**: Synchronize affected project docs (`MEMORY.md`, `TASKS.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `DATABASE.md`, `SECURITY.md`, `DECISIONS.md`, `REVIEW.md`).
+7. **Document**: Synchronize affected project docs (`docs/MEMORY.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/SECURITY.md`, `docs/DECISIONS.md`, `docs/REVIEW.md`).
 8. **Report**: Summarize changes, actual test output, limitations, and next steps; wait for approval before moving to the next major milestone.
 
 ## 8. Knowledge & Documentation Rules
 
-- Always read `MEMORY.md` before starting a new task and update it after meaningful progress.
-- Never delete historical decisions in `DECISIONS.md` or `MEMORY.md`; supersede them explicitly.
+- Always read `docs/MEMORY.md` before starting a new task and update it after meaningful progress.
+- Never delete historical decisions in `docs/DECISIONS.md` or `docs/MEMORY.md`; supersede them explicitly.
 - Never store secrets, API keys, or credentials in any documentation or git-tracked file.
 - Never mark an unfinished task as `COMPLETED` or document unimplemented behavior as active.
 - Detailed domain rules live in `.agents/rules/`; repeatable procedures live in `.agents/skills/`; specialized reviewer personas live in `.agents/agents/`.

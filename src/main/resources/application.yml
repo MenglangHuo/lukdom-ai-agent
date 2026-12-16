@@ -2,6 +2,9 @@ spring:
   application:
     name: crm-ai-agent
 
+  config:
+    import: optional:file:.env[.properties]
+
   threads:
     virtual:
       enabled: true
@@ -43,20 +46,18 @@ spring:
       timeout: 2s
 
   ai:
-    ollama:
-      base-url: ${OLLAMA_BASE_URL:https://ollama.com}
-      init:
-        pull-model-strategy: never
-      chat:
-        options:
-          model: ${OLLAMA_CHAT_MODEL:gpt-oss:120b-cloud}
-      embedding:
-        options:
-          model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
+    model:
+      chat: none
+      embedding: none
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
     vectorstore:
       pgvector:
         initialize-schema: false
-        dimensions: 768
+        dimensions: ${AI_EMBEDDING_DIMENSIONS:${RAG_EMBEDDING_DIMENSIONS:768}}
         distance-type: cosine_distance
         index-type: hnsw
 
@@ -78,26 +79,55 @@ management:
     enabled: ${OTEL_TRACING_ENABLED:false}
     sampling:
       probability: ${OTEL_TRACING_SAMPLING_PROBABILITY:0.1}
+    export:
+      otlp:
+        enabled: ${OTEL_TRACING_ENABLED:false}
+  logging:
+    export:
+      otlp:
+        enabled: ${OTEL_LOGGING_ENABLED:false}
   opentelemetry:
+    enabled: ${OTEL_ENABLED:${OTEL_TRACING_ENABLED:false}}
     tracing:
       export:
         otlp:
           endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
-    logging:
-      export:
-        otlp:
-          enabled: false
   otlp:
     metrics:
       export:
-        enabled: false
+        enabled: ${OTEL_METRICS_ENABLED:false}
 
 bronx:
   ai:
+    # Single place to configure all AI providers, chat models, and embedding models
     provider:
-      default-provider: ${AI_DEFAULT_PROVIDER:ollama}
+      default-chat-provider: ${AI_CHAT_PROVIDER:${AI_DEFAULT_PROVIDER:gemini}}
+      fallback-chat-provider: ${AI_FALLBACK_CHAT_PROVIDER:openai}
+      embedding-provider: ${AI_EMBEDDING_PROVIDER:gemini}
+      embedding-dimensions: ${AI_EMBEDDING_DIMENSIONS:${RAG_EMBEDDING_DIMENSIONS:768}}
+      connect-timeout-ms: ${AI_PROVIDER_CONNECT_TIMEOUT_MS:5000}
+      read-timeout-ms: ${AI_PROVIDER_READ_TIMEOUT_MS:120000}
+      openai:
+        enabled: ${OPENAI_ENABLED:true}
+        base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
+        api-key: ${OPENAI_API_KEY:}
+        chat-model: ${OPENAI_CHAT_MODEL:gpt-4.1-mini}
+        embedding-model: ${OPENAI_EMBEDDING_MODEL:text-embedding-3-small}
+      gemini:
+        enabled: ${GEMINI_ENABLED:true}
+        base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com/v1beta/openai}
+        api-key: ${GEMINI_API_KEY:${OPENAI_API_KEY:}}
+        chat-model: ${GEMINI_CHAT_MODEL:gemini-3.5-flash-lite}
+        embedding-model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
+      anthropic:
+        enabled: ${ANTHROPIC_ENABLED:false}
+        base-url: ${ANTHROPIC_BASE_URL:https://api.anthropic.com}
+        api-key: ${ANTHROPIC_API_KEY:}
+        chat-model: ${ANTHROPIC_CHAT_MODEL:claude-sonnet-4-5-20250929}
+        default-max-tokens: ${ANTHROPIC_MAX_TOKENS:4096}
       ollama:
-        base-url: ${OLLAMA_BASE_URL:https://ollama.com}
+        enabled: ${OLLAMA_ENABLED:false}
+        base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
         api-key: ${OLLAMA_API_KEY:}
         chat-model: ${OLLAMA_CHAT_MODEL:gpt-oss:120b-cloud}
         embedding-model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
@@ -108,12 +138,20 @@ bronx:
     security:
       jwt:
         rsa-public-key-base64: ${JWT_PUBLIC_KEY:}
-        issuer: ${JWT_ISSUER:bronx-crm}
+        issuer: ${JWT_ISSUER:crm-app}
         clock-skew-seconds: ${JWT_CLOCK_SKEW_SECONDS:30}
         enforce-token-version: ${JWT_ENFORCE_TOKEN_VERSION:false}
         token-version-cache-seconds: ${JWT_TOKEN_VERSION_CACHE_SECONDS:60}
+      cors:
+        enabled: ${CORS_ENABLED:true}
+        allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4000,http://127.0.0.1:4000}
+        allowed-methods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+        allowed-headers: Authorization,Content-Type,Idempotency-Key,X-Trace-Id,traceparent
+        exposed-headers: X-Trace-Id,traceparent,Location
+        allow-credentials: true
+        max-age-seconds: 3600
     rag:
-      embedding-dimensions: ${RAG_EMBEDDING_DIMENSIONS:768}
+      embedding-dimensions: ${AI_EMBEDDING_DIMENSIONS:${RAG_EMBEDDING_DIMENSIONS:768}}
       chunk-size-chars: ${RAG_CHUNK_SIZE_CHARS:1200}
       chunk-overlap-chars: ${RAG_CHUNK_OVERLAP_CHARS:120}
       default-top-k: ${RAG_DEFAULT_TOP_K:5}
@@ -133,11 +171,12 @@ bronx:
       recovery-stale-seconds: ${AGENT_RECOVERY_STALE_SECONDS:120}
       recovery-sweep-ms: ${AGENT_RECOVERY_SWEEP_MS:60000}
       include-rag-by-default: ${AGENT_INCLUDE_RAG_BY_DEFAULT:true}
+      stream-timeout-ms: ${AGENT_STREAM_TIMEOUT_MS:60000}
     guard:
       max-tool-calls-per-run: ${GUARD_MAX_TOOL_CALLS_PER_RUN:12}
       max-duplicate-calls: ${GUARD_MAX_DUPLICATE_CALLS:2}
-      max-token-budget-per-run: ${GUARD_MAX_TOKEN_BUDGET_PER_RUN:32000}
-      max-run-duration-seconds: ${GUARD_MAX_RUN_DURATION_SECONDS:45}
+      max-token-budget-per-run: ${GUARD_MAX_TOKEN_BUDGET_PER_RUN:64000}
+      max-run-duration-seconds: ${GUARD_MAX_RUN_DURATION_SECONDS:60}
     lock:
       enabled: ${LOCK_ENABLED:true}
       run-lock-ttl-ms: ${LOCK_RUN_TTL_MS:60000}

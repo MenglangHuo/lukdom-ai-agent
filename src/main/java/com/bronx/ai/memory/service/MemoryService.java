@@ -1,11 +1,12 @@
 package com.bronx.ai.memory.service;
 
 import com.bronx.ai.common.exception.ResourceNotFoundException;
-import com.bronx.ai.memory.domain.AiMemory;
-import com.bronx.ai.memory.domain.AiMemoryRepository;
-import com.bronx.ai.memory.domain.MemoryScope;
-import com.bronx.ai.security.TenantContext;
-import com.bronx.ai.security.TenantContextHolder;
+import com.bronx.ai.memory.config.MemoryProperties;
+import com.bronx.ai.memory.entity.AiMemory;
+import com.bronx.ai.memory.repository.AiMemoryRepository;
+import com.bronx.ai.memory.enums.MemoryScope;
+import com.bronx.ai.security.dto.TenantContext;
+import com.bronx.ai.security.context.TenantContextHolder;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;

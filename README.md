@@ -5,12 +5,12 @@ Production-oriented, multi-tenant SaaS AI Agent platform built with **Java 25**,
 ## Quick Links
 
 - [`AGENTS.md`](./AGENTS.md) — Authoritative engineering rules & workflow
-- [`MEMORY.md`](./MEMORY.md) — Persistent project state, versions, and lessons learned
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — System, component, CRM, LLM, RAG, and agent lifecycle diagrams
-- [`DATABASE.md`](./DATABASE.md) — ERD, table specs, `pgvector`, and Flyway migrations
-- [`SECURITY.md`](./SECURITY.md) — Auth, multi-tenant isolation, RBAC, prompt injection, and approvals
-- [`ROADMAP.md`](./ROADMAP.md) & [`TASKS.md`](./TASKS.md) — 10-project engineering roadmap & task tracker
-- [`DECISIONS.md`](./DECISIONS.md) & [`REVIEW.md`](./REVIEW.md) — ADRs and code review log
+- [`docs/AgentFlow/`](./docs/AgentFlow/1.README.md) — Code-first runtime flow guides (`1`–`5`: orchestration/SSE, RAG, tool calling, memory/schema)
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — System, component, CRM, LLM, RAG, and agent lifecycle diagrams
+- [`docs/DATABASE.md`](./docs/DATABASE.md) — ERD, table specs, `pgvector`, and Flyway migrations
+- [`docs/SECURITY.md`](./docs/SECURITY.md) — Auth, multi-tenant isolation, RBAC, prompt injection, and approvals
+- [`docs/DECISIONS.md`](./docs/DECISIONS.md) & [`docs/ROADMAP.md`](./docs/ROADMAP.md) — ADRs and 10-project engineering roadmap
+- [`docs/MEMORY.md`](./docs/MEMORY.md) & [`docs/REVIEW.md`](./docs/REVIEW.md) — Persistent project state and engineering review log
 
 ## Prerequisites
 
@@ -26,7 +26,7 @@ Production-oriented, multi-tenant SaaS AI Agent platform built with **Java 25**,
 cp .env.example .env
 ```
 
-Edit `.env` to set `OLLAMA_API_KEY` (for Ollama Cloud) or point `OLLAMA_BASE_URL` to a local Ollama instance (`http://localhost:11434`). Never commit `.env`.
+Edit `.env` to set `OLLAMA_API_KEY` (or `OPENAI_API_KEY` for Gemini/OpenAI-compatible providers) and `JWT_PUBLIC_KEY`. Never commit `.env`.
 
 ### 2. Start PostgreSQL (`pgvector`) and Redis
 
@@ -45,7 +45,7 @@ Default loopback host ports (chosen to avoid collisions with sibling `../crm`):
 mvn clean test
 ```
 
-> Integration tests use Testcontainers (`pgvector/pgvector:pg17`) and require a running Docker daemon.
+> Integration tests use Testcontainers (`pgvector/pgvector:pg17` and `redis:7.2-alpine`) and require a running Docker daemon.
 
 ### 4. Run Application Locally (`dev` profile)
 
@@ -79,5 +79,4 @@ docker compose --profile app up --build -d
 
 ## Current Status
 
-**Phase 0 — Project Foundation** is established. Business features will be delivered incrementally across Projects 01–10 (see [`ROADMAP.md`](./ROADMAP.md)).
-# lukdom-ai-agent
+Phase 0 through Project 10, Cross-Cutting Track 4 (AI Evaluation Harness), Dashboard SSE Streaming, and Daily CRM Write Verifiers are implemented and verified (`164/164` tests passing; see [`docs/MEMORY.md`](./docs/MEMORY.md) and [`docs/ROADMAP.md`](./docs/ROADMAP.md)).

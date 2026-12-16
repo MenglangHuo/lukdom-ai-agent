@@ -7,12 +7,12 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.when;
 
-import com.bronx.ai.agent.api.dto.AgentRunResponse;
-import com.bronx.ai.agent.api.dto.SubmitAgentRunRequest;
-import com.bronx.ai.agent.domain.AgentRunState;
-import com.bronx.ai.agent.domain.AgentVerificationStatus;
-import com.bronx.ai.tools.audit.AiToolExecution;
-import com.bronx.ai.tools.audit.AiToolExecutionRepository;
+import com.bronx.ai.agent.dto.AgentRunResponse;
+import com.bronx.ai.agent.dto.SubmitAgentRunRequest;
+import com.bronx.ai.agent.enums.AgentRunState;
+import com.bronx.ai.agent.enums.AgentVerificationStatus;
+import com.bronx.ai.tools.entity.AiToolExecution;
+import com.bronx.ai.tools.repository.AiToolExecutionRepository;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;

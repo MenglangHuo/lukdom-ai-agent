@@ -40,7 +40,7 @@ Run `git status` and `git diff` (or inspect target files) to list every created,
 
 ### F. Tests & Documentation Sync
 - Do unit, integration, and negative security tests actually run and pass?
-- Do `MEMORY.md`, `TASKS.md`, `ARCHITECTURE.md`, `DATABASE.md`, `SECURITY.md`, `DECISIONS.md` match the real code?
+- Do `docs/MEMORY.md`, `docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/SECURITY.md`, `docs/DECISIONS.md`, and `docs/ROADMAP.md` match the real code?
 
 ## 3. Record Findings
-Classify findings by severity (`Critical`, `High`, `Medium`, `Low`, `Info`), log unresolved items in `REVIEW.md` with unique IDs (`REV-XXX`), and fix `Critical`/`High` issues before marking a task `COMPLETED`.
+Classify findings by severity (`Critical`, `High`, `Medium`, `Low`, `Info`), log unresolved items in `docs/REVIEW.md` with unique IDs (`REV-XXX`), and fix `Critical`/`High` issues before marking a task `COMPLETED`.

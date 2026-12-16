@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "**/db/migration/**, **/*Repository.java, **/*Entity.java, DATABASE.md"
+globs: "**/db/migration/**, **/*Repository.java, **/*Entity.java, docs/DATABASE.md"
 description: "PostgreSQL 17, pgvector, JPA, Flyway migration, indexing, and tenant isolation database rules."
 ---
 
@@ -26,4 +26,4 @@ description: "PostgreSQL 17, pgvector, JPA, Flyway migration, indexing, and tena
 ## pgvector Rules
 - Enable `CREATE EXTENSION IF NOT EXISTS vector;` in Flyway migrations.
 - Index embedding columns with HNSW (`vector_cosine_ops`) and pair vector searches with `company_id` tenant filters.
-- Document every schema change in `DATABASE.md` in the same task.
+- Document every schema change in `docs/DATABASE.md` in the same task.

@@ -11,13 +11,13 @@ description: >-
 Follow this end-to-end procedure whenever implementing a module or milestone.
 
 ## 1. Context Load
-1. Read `AGENTS.md`, `MEMORY.md`, `ROADMAP.md`, and `TASKS.md`.
-2. Read affected design docs (`ARCHITECTURE.md`, `DATABASE.md`, `SECURITY.md`, `DECISIONS.md`).
+1. Read `AGENTS.md`, `docs/MEMORY.md`, and `docs/ROADMAP.md`.
+2. Read affected design docs (`docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/SECURITY.md`, `docs/DECISIONS.md`).
 3. Inspect existing code in the target `com.bronx.ai.<module>` package and its collaborators.
 
 ## 2. Design & Plan (Before Editing)
 Produce a concise implementation plan covering:
-- **Objective & Acceptance Criteria** tied to `TASKS.md`.
+- **Objective & Acceptance Criteria** tied to `docs/ROADMAP.md`.
 - **Package & Class Design**: DTO `record`s, services, repositories, configuration properties, and module boundaries (no cyclic dependencies).
 - **Database Changes**: New Flyway migration(s) if needed (run the `database-migration` skill first when adding tables/indexes).
 - **Security & Tenant Isolation**: How `company_id`, RBAC, prompt-injection framing, and audit logging are enforced.
@@ -41,5 +41,5 @@ mvn verify
 
 ## 5. Self-Review & Documentation Sync
 1. Run the `code-review` skill checklist against all modified/added files.
-2. Update `TASKS.md`, `MEMORY.md`, and any changed docs (`ARCHITECTURE.md`, `DATABASE.md`, `SECURITY.md`, `DECISIONS.md`, `REVIEW.md`).
+2. Update `docs/MEMORY.md`, `docs/ROADMAP.md`, and any changed docs (`docs/ARCHITECTURE.md`, `docs/DATABASE.md`, `docs/SECURITY.md`, `docs/DECISIONS.md`, `docs/REVIEW.md`).
 3. Present a structured report (implemented scope, files created/modified, actual test outputs, known limitations, next step) and wait for approval before moving to the next major milestone.

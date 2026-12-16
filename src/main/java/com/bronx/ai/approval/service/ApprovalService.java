@@ -1,22 +1,23 @@
 package com.bronx.ai.approval.service;
 
-import com.bronx.ai.agent.domain.AgentRunState;
-import com.bronx.ai.agent.domain.AgentVerificationStatus;
-import com.bronx.ai.agent.domain.AiAgentRun;
-import com.bronx.ai.agent.orchestrator.AgentOrchestrator;
-import com.bronx.ai.agent.state.AgentStateMachine;
-import com.bronx.ai.approval.domain.AiApproval;
-import com.bronx.ai.approval.domain.AiApprovalRepository;
-import com.bronx.ai.approval.domain.ApprovalStatus;
-import com.bronx.ai.audit.AuditLogService;
-import com.bronx.ai.audit.AuditOutcome;
+import com.bronx.ai.agent.entity.AiAgentRun;
+import com.bronx.ai.agent.enums.AgentRunState;
+import com.bronx.ai.agent.enums.AgentVerificationStatus;
+import com.bronx.ai.agent.service.AgentOrchestrator;
+import com.bronx.ai.agent.service.AgentStateMachine;
+import com.bronx.ai.approval.dto.ApprovalProposal;
+import com.bronx.ai.approval.entity.AiApproval;
+import com.bronx.ai.approval.repository.AiApprovalRepository;
+import com.bronx.ai.approval.enums.ApprovalStatus;
+import com.bronx.ai.audit.service.AuditLogService;
+import com.bronx.ai.audit.enums.AuditOutcome;
 import com.bronx.ai.common.exception.InvalidStateTransitionException;
 import com.bronx.ai.common.exception.ResourceNotFoundException;
-import com.bronx.ai.observability.CorrelationContext;
-import com.bronx.ai.observability.CorrelationContextHolder;
-import com.bronx.ai.reliability.lock.DistributedLockService;
-import com.bronx.ai.reliability.lock.TenantLockKey;
-import com.bronx.ai.security.TenantContext;
+import com.bronx.ai.observability.dto.CorrelationContext;
+import com.bronx.ai.observability.context.CorrelationContextHolder;
+import com.bronx.ai.reliability.service.DistributedLockService;
+import com.bronx.ai.reliability.dto.TenantLockKey;
+import com.bronx.ai.security.dto.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -113,6 +114,7 @@ public class ApprovalService {
     public ApprovalDecisionResult approve(UUID approvalId, TenantContext caller, String reason) {
         long companyId = caller.companyId();
         AiApproval preflight = getApproval(approvalId, companyId);
+        // Enforce RBAC + separation of duties (requester cannot approve their own action).
         enforceApproverAuthorityAndSeparationOfDuties(preflight, caller, "approve");
 
         Instant now = Instant.now();
@@ -120,11 +122,14 @@ public class ApprovalService {
 
         CorrelationContext previousCorrelation = CorrelationContextHolder.bindRun(
                 companyId, caller.userId(), preflight.getRunId(), null);
+        // Serialize concurrent /approve, /reject, or /cancel calls on the same runId.
         try (DistributedLockService.LockLease ignoredLock = acquireRunLockIfAvailable(
                 companyId,
                 preflight.getRunId(),
                 "Approval decision is already in progress for run " + preflight.getRunId())) {
 
+            // Commit the approval + state transition in a short DB transaction BEFORE calling
+            // resumeApprovedRun (which invokes CRM/LLM HTTP calls outside any open transaction).
             AiApproval approved = transactionTemplate.execute(tx -> {
                 AiApproval target = approvalRepository.findByIdAndCompanyId(approvalId, companyId)
                         .orElseThrow(() -> new ResourceNotFoundException(

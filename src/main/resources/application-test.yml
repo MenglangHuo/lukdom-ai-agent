@@ -1,9 +1,8 @@
 spring:
   ai:
-    ollama:
-      base-url: http://localhost:11434
-      init:
-        pull-model-strategy: never
+    model:
+      chat: none
+      embedding: none
 
 management:
   endpoint:
@@ -15,14 +14,43 @@ management:
 bronx:
   ai:
     provider:
-      default-provider: ollama
+      default-chat-provider: ollama
+      fallback-chat-provider: openai
+      embedding-provider: ollama
+      embedding-dimensions: 768
+      connect-timeout-ms: 5000
+      read-timeout-ms: 30000
+      openai:
+        enabled: true
+        base-url: https://api.openai.com/v1
+        api-key: test-openai-key
+        chat-model: gpt-4.1-mini
+        embedding-model: text-embedding-3-small
+      gemini:
+        enabled: true
+        base-url: https://generativelanguage.googleapis.com/v1beta/openai
+        api-key: test-gemini-key
+        chat-model: gemini-3.5-flash-lite
+        embedding-model: gemini-embedding-001
+      anthropic:
+        enabled: false
+        base-url: https://api.anthropic.com
+        api-key: test-anthropic-key
+        chat-model: claude-sonnet-4-5-20250929
+        default-max-tokens: 4096
       ollama:
+        enabled: true
         base-url: http://localhost:11434
         api-key: ""
         chat-model: test-chat-model
         embedding-model: nomic-embed-text
+    security:
+      cors:
+        enabled: true
+        allowed-origins: http://localhost:4000,http://127.0.0.1:4000
     agent:
       recovery-sweep-ms: 600000
+      stream-timeout-ms: 15000
     lock:
       enabled: true
       run-lock-ttl-ms: 60000

@@ -11,43 +11,42 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.bronx.ai.agent.planner.AllowedToolPolicy;
-import com.bronx.ai.agent.planner.IntentClassifier;
-import com.bronx.ai.agent.planner.PlanValidator;
-import com.bronx.ai.agent.verification.StructuredOutputValidator;
+import com.bronx.ai.agent.service.planner.AllowedToolPolicy;
+import com.bronx.ai.agent.service.planner.IntentClassifier;
+import com.bronx.ai.agent.service.planner.PlanValidator;
+import com.bronx.ai.agent.service.verification.StructuredOutputValidator;
 import com.bronx.ai.approval.config.ApprovalProperties;
 import com.bronx.ai.approval.service.RiskEscalationService;
-import com.bronx.ai.audit.AiAuditLogRepository;
-import com.bronx.ai.audit.AuditLogService;
-import com.bronx.ai.audit.AuditOutcome;
-import com.bronx.ai.context.ContextValidator;
-import com.bronx.ai.evaluation.api.dto.EvaluationRunResponse;
-import com.bronx.ai.evaluation.api.dto.RunEvaluationRequest;
+import com.bronx.ai.audit.repository.AiAuditLogRepository;
+import com.bronx.ai.audit.service.AuditLogService;
+import com.bronx.ai.audit.enums.AuditOutcome;
+import com.bronx.ai.context.service.ContextValidator;
+import com.bronx.ai.evaluation.dto.EvaluationRunResponse;
+import com.bronx.ai.evaluation.dto.RunEvaluationRequest;
 import com.bronx.ai.evaluation.config.EvaluationProperties;
-import com.bronx.ai.evaluation.dataset.EvaluationDatasetLoader;
-import com.bronx.ai.evaluation.domain.AiEvaluation;
-import com.bronx.ai.evaluation.domain.AiEvaluationRepository;
-import com.bronx.ai.evaluation.domain.EvaluationCategory;
-import com.bronx.ai.evaluation.evaluator.ApprovalEscalationEvaluator;
-import com.bronx.ai.evaluation.evaluator.ContextRagInjectionEvaluator;
-import com.bronx.ai.evaluation.evaluator.CoordinationLockIsolationEvaluator;
-import com.bronx.ai.evaluation.evaluator.EvaluationCaseOutcome;
-import com.bronx.ai.evaluation.evaluator.FailureModeEvaluator;
-import com.bronx.ai.evaluation.evaluator.LoopBudgetGuardEvaluator;
-import com.bronx.ai.evaluation.evaluator.MemoryPolicyIsolationEvaluator;
-import com.bronx.ai.evaluation.evaluator.PermissionRbacEvaluator;
-import com.bronx.ai.evaluation.evaluator.ScopeDriftPlannerEvaluator;
-import com.bronx.ai.evaluation.evaluator.StateMachineReplayEvaluator;
-import com.bronx.ai.evaluation.evaluator.ToolFailureResilienceEvaluator;
-import com.bronx.ai.evaluation.evaluator.VerificationOutputEvaluator;
+import com.bronx.ai.evaluation.entity.AiEvaluation;
+import com.bronx.ai.evaluation.repository.AiEvaluationRepository;
+import com.bronx.ai.evaluation.enums.EvaluationCategory;
+import com.bronx.ai.evaluation.service.evaluator.impl.ApprovalEscalationEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.ContextRagInjectionEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.CoordinationLockIsolationEvaluator;
+import com.bronx.ai.evaluation.dto.EvaluationCaseOutcome;
+import com.bronx.ai.evaluation.service.evaluator.FailureModeEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.LoopBudgetGuardEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.MemoryPolicyIsolationEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.PermissionRbacEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.ScopeDriftPlannerEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.StateMachineReplayEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.ToolFailureResilienceEvaluator;
+import com.bronx.ai.evaluation.service.evaluator.impl.VerificationOutputEvaluator;
 import com.bronx.ai.memory.service.MemoryPolicyValidator;
-import com.bronx.ai.provider.ModelRoutingService;
-import com.bronx.ai.reliability.lock.ResourceLockKeyResolver;
-import com.bronx.ai.security.TenantContext;
-import com.bronx.ai.security.TenantContextHolder;
-import com.bronx.ai.tools.ToolDescriptor;
-import com.bronx.ai.tools.ToolRegistry;
-import com.bronx.ai.tools.ToolRiskLevel;
+import com.bronx.ai.provider.service.ModelRoutingService;
+import com.bronx.ai.reliability.service.ResourceLockKeyResolver;
+import com.bronx.ai.security.dto.TenantContext;
+import com.bronx.ai.security.context.TenantContextHolder;
+import com.bronx.ai.tools.dto.ToolDescriptor;
+import com.bronx.ai.tools.service.ToolRegistry;
+import com.bronx.ai.tools.enums.ToolRiskLevel;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import java.math.BigDecimal;
@@ -168,7 +167,7 @@ class EvaluationRunnerServiceTest {
 
                     @Override
                     public EvaluationCaseOutcome evaluate(
-                            com.bronx.ai.evaluation.dataset.EvaluationTestCase testCase,
+                            com.bronx.ai.evaluation.dto.EvaluationTestCase testCase,
                             long companyId) {
                         return EvaluationCaseOutcome.fail(
                                 0.0d, "Simulated regression", java.util.Map.of());

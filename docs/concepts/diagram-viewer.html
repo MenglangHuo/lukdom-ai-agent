@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bronx CRM AI — Interactive Diagram Zoom Viewer</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --panel: #161b22;
+      --border: #2b323b;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      height: 100vh;
+    }
+    .sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .sidebar-header {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sidebar-header h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .sidebar-header p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .file-loader {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .btn {
+      background: #21262d;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      user-select: none;
+    }
+    .btn:hover { background: #30363d; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .diagram-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+    }
+    .group-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 12px 6px 6px;
+    }
+    .diagram-item {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      color: var(--text);
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 12.5px;
+      cursor: pointer;
+      margin-bottom: 4px;
+      display: block;
+    }
+    .diagram-item:hover { background: #21262d; }
+    .diagram-item.active {
+      background: rgba(59, 130, 246, 0.16);
+      border-color: rgba(59, 130, 246, 0.5);
+    }
+    .diagram-item small {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      margin-top: 2px;
+    }
+    .main {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+    .toolbar {
+      height: 50px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .toolbar-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .zoom-badge {
+      min-width: 52px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .viewport {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      cursor: grab;
+      background-image: radial-gradient(#242a33 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+    .viewport.dragging { cursor: grabbing; }
+    .canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      padding: 32px;
+    }
+    .hint {
+      position: absolute;
+      bottom: 12px;
+      right: 16px;
+      background: rgba(22, 27, 34, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 11.5px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; grid-template-rows: 220px 1fr; }
+      .sidebar { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h1>CRM AI Diagram Viewer</h1>
+        <p>Click any diagram to zoom, pan &amp; inspect</p>
+      </div>
+      <div class="file-loader">
+        <label class="btn btn-primary" style="width: 100%; justify-content: center;">
+          Load any .md file
+          <input id="mdFileInput" type="file" accept=".md,.markdown" hidden />
+        </label>
+      </div>
+      <div id="diagramList" class="diagram-list"></div>
+    </aside>
+
+    <main class="main">
+      <header class="toolbar">
+        <div id="currentTitle" class="toolbar-title">Select a diagram</div>
+        <div class="controls">
+          <button class="btn" id="zoomOutBtn" title="Zoom Out (-)">− Zoom Out</button>
+          <span id="zoomLabel" class="zoom-badge">100%</span>
+          <button class="btn" id="zoomInBtn" title="Zoom In (+)">+ Zoom In</button>
+          <button class="btn" id="fitBtn" title="Fit diagram to viewport">Fit</button>
+          <button class="btn" id="resetBtn" title="Reset to 100%">100%</button>
+          <button class="btn" id="fullscreenBtn" title="Toggle Fullscreen">Fullscreen</button>
+        </div>
+      </header>
+
+      <div id="viewport" class="viewport">
+        <div id="canvas" class="canvas"></div>
+        <div class="hint">Scroll wheel to zoom • Drag to pan • + / - keys</div>
+      </div>
+    </main>
+  </div>
+
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: "dark",
+      securityLevel: "loose",
+      flowchart: { useMaxWidth: false, htmlLabels: true },
+      sequence: { useMaxWidth: false },
+      state: { useMaxWidth: false }
+    });
+
+    const BUILTIN_DIAGRAMS = [
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "Full System Topology & Port Map",
+        file: "FULL_ARCHITECUTRE.md",
+        code: `flowchart TD
+    User["User Browser\\n(Owner / Sales / SYSTEM_ADMIN)"] -->|"HTTP :4000"| UI
+
+    subgraph Dashboard["1. crm-dashboard (Next.js 16 :4000)"]
+        UI["CRM Pages, CrmAiLauncher\\n& /super-admin/ai-policies"]
+        Client["lib/api/ai-agent.ts\\n(aiCopilotApi & aiPolicyApi)"]
+        Proxy["next.config.mjs Rewrites\\n/api/v1/*  |  /api/auth/*  |  /api/ai/*"]
+        UI --> Client --> Proxy
+    end
+
+    Proxy -->|"/api/v1/* & /api/auth/*\\n-> :8090"| CrmApi
+    Proxy -->|"/api/ai/*\\n-> :8095/api/v1/*"| Sec
+
+    subgraph CRM["2. crm (Core CRM Backend :8090)"]
+        CrmAuth["Auth & RS512 JWT Issuer\\n(.keys/private_key.pem)"]
+        CrmApi["Business REST API\\n(/v1/orders, invoices, payments, reports, me)"]
+        CrmDB[("crm-postgres:17\\n:54323 / crm_app")]
+        CrmRedis[("crm-redis:7.2\\n:63790")]
+        CrmAuth --> CrmDB
+        CrmApi --> CrmDB
+        CrmApi --> CrmRedis
+    end
+
+    subgraph Agent["3. crm-agent (AI Platform :8095)"]
+        Sec["BronxJwtAuthFilter\\n+ TraceCorrelationFilter"]
+        Orch["AgentOrchestrator\\n+ StateMachine + Verification"]
+        Rag["RAG Pipeline\\n(Tika + Chunking + pgvector)"]
+        Tools["27 @Tools + ToolExecutionService\\n+ BronxCrmClient"]
+        AgentDB[("crm-ai-postgres:17 pgvector\\n:54329 / crm_ai_agent")]
+        AgentRedis[("crm-ai-redis:7.2\\n:63799")]
+
+        Sec --> Orch
+        Orch --> Rag --> AgentDB
+        Orch --> Tools
+        Orch --> AgentDB
+        Orch --> AgentRedis
+    end
+
+    Tools -->|"Authorized REST\\nBearer JWT + X-Company-Id\\n+ Idempotency-Key"| CrmApi
+    CrmDB -.->|"scripts/sync-crm-database.sh\\n(offline clone)"| AgentDB
+
+    subgraph LLM["4. External / Local AI Providers"]
+        ChatLLM["Chat LLM (Spring AI ChatClient)\\nGemini / OpenAI / Groq / Ollama Cloud"]
+        EmbedLLM["EmbeddingModel (768-dim)\\nLocal Ollama (:11434) / OpenAI"]
+    end
+
+    Orch --> ChatLLM
+    Rag --> EmbedLLM`
+      },
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "Shared Security & Multi-Tenant Identity Flow",
+        file: "FULL_ARCHITECUTRE.md",
+        code: `sequenceDiagram
+    autonumber
+    participant Browser as crm-dashboard
+    participant CRM as crm (:8090)
+    participant Agent as crm-agent (:8095)
+    participant Redis as ai-redis (:63799)
+
+    Browser->>CRM: POST /api/auth/login (username, password)
+    CRM-->>Browser: RS512 JWT (sub="42:USER", companyId=1, tokenVersion=3)
+    Browser->>Agent: POST /api/ai/agent/runs/stream (Bearer JWT + X-Company-Id)
+    Agent->>Agent: TraceCorrelationFilter binds X-Trace-Id / MDC
+    Agent->>Agent: BronxJwtAuthFilter verifies RSA signature, exp, iss, tokenUse
+    Agent->>Redis: TokenRevocationService checks token_version
+    alt Regular Tenant User (JWT has companyId=1)
+        Agent->>Agent: Lock TenantContext.companyId = 1
+    else Platform SYSTEM_ADMIN (JWT companyId=null)
+        Agent->>Agent: Resolve companyId from X-Company-Id header
+    end
+    Agent->>CRM: Tool call -> GET/POST/PATCH /v1/... (Bearer JWT + X-Company-Id)
+    CRM->>CRM: Verify JWT + @RequiresPermission + CompanyIdResolver
+    CRM-->>Agent: ApiResponse<T>`
+      },
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "End-to-End Agent Execution & Live SSE Flow",
+        file: "FULL_ARCHITECUTRE.md",
+        code: `sequenceDiagram
+    autonumber
+    participant UI as AiCopilotDrawer
+    participant API as AgentController / AppService
+    participant Lock as DistributedLockService (Redis)
+    participant Orch as AgentOrchestrator
+    participant Plan as IntentClassifier & AllowedToolPolicy
+    participant RAG as DocumentRetrievalService
+    participant LLM as ModelRoutingService
+    participant Exec as ToolExecutionService
+    participant CRM as crm REST API
+    participant Ver as VerificationService
+
+    UI->>API: POST /api/ai/agent/runs/stream (Idempotency-Key)
+    API-->>UI: Open SseEmitter (Virtual Thread)
+    API->>Orch: submitAndExecute(command)
+    Orch->>Lock: Acquire idempotency & run locks
+    Orch->>Orch: NEW -> PLANNING
+    Orch->>Plan: Classify intent & filter tools
+    Orch->>RAG: Retrieve chunks + Memory
+    Orch->>Orch: PLANNING -> EXECUTING
+    Orch->>LLM: ChatClient.call() + AgentCheckpointAdvisor
+    loop ReAct Tool Loop
+        LLM->>Exec: Invoke @Tool
+        alt High-Risk / Financial Mutation
+            Exec-->>Orch: ApprovalRequiredException
+            Orch-->>UI: SSE approval.required (WAITING_APPROVAL)
+        else Permitted
+            Exec->>CRM: BronxCrmClient HTTP
+            CRM-->>Exec: ApiResponse<T>
+        end
+    end
+    Orch->>Ver: Read-after-write GET on CRM
+    Orch-->>UI: SSE run.completed (answer, entityReferences, citations)`
+      },
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "Modular Monolith Package Dependencies",
+        file: "02_PROJECT_STRUCTURE_AND_CONFIGURATION.md",
+        code: `flowchart TD
+    API["Controllers & Application Services"]
+    AGENT["agent (orchestrator, planner, state, verification)"]
+    CAP["Capabilities: context, rag, conversation, memory, tools, approval"]
+    FOUND["Foundational: common, security, audit, observability, reliability, provider"]
+    DATA["PostgreSQL 17 (pgvector) & Redis 7.2 & Bronx CRM REST"]
+    API --> AGENT
+    API --> CAP
+    AGENT --> CAP
+    AGENT --> FOUND
+    CAP --> FOUND
+    FOUND --> DATA`
+      },
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "SPI Hook Pattern (Breaking Circular Dependencies)",
+        file: "03_DESIGN_PATTERNS_IN_PRODUCTION.md",
+        code: `flowchart LR
+    TOOLS["tools.audit.ToolExecutionService"] -->|"depends on SPI"| SPI1["tools.audit.ToolExecutionHook"]
+    TOOLS -->|"lazy ObjectProvider"| SPI2["tools.audit.ApprovalExecutionHook"]
+    AGENT["agent.state.AgentToolExecutionHook"] -.->|"implements"| SPI1
+    APPR["approval.service.ApprovalExecutionBridge"] -.->|"implements"| SPI2`
+      },
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "RAG Ingestion & Retrieval Pipeline",
+        file: "04_RAG_AND_CONTEXT_ENGINEERING.md",
+        code: `flowchart TD
+    subgraph Ingest["1. Offline Ingestion (Admin Only)"]
+        Upload["POST /api/v1/documents(/upload)"] --> Tika["DocumentTextExtractor\\n(Apache Tika)"]
+        Tika --> Hash["SHA-256 Deduplication\\n+ Short TX 1 (PENDING)"]
+        Hash --> Chunk["ChunkingService\\n(1200 chars / 120 overlap)"]
+        Chunk --> Embed["EmbeddingService\\n(Batch=8, 768-dim, NO TX)"]
+        Embed --> Tx2["Short TX 2: Save Chunks\\n+ CAST vector + ACTIVE"]
+    end
+
+    subgraph Query["2. Online Retrieval & Context Assembly"]
+        UserQ["User Query\\n+ TenantContext"] --> QEmbed["EmbeddingService\\n(768-dim)"]
+        QEmbed --> PgVec["DocumentVectorStore\\n(company_id = :id AND ACTIVE)"]
+        PgVec --> Sanitize["ContextValidator\\n(Injection + Tag Escaping)"]
+        Sanitize --> Compress["ContextCompressor\\n(Hard Token Cap)"]
+        Compress --> Build["ContextBuilder\\n(rag-system.st + rag-user.st)"]
+    end`
+      },
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "Agent State Machine (AgentRunState)",
+        file: "05_AI_AGENT_ORCHESTRATION_AND_TOOLS.md",
+        code: `stateDiagram-v2
+    [*] --> NEW
+    NEW --> PLANNING: Idempotency key registered
+    PLANNING --> WAITING_APPROVAL: Unconfirmed scope / pre-gate
+    PLANNING --> EXECUTING: Intent & allowlist validated
+    PLANNING --> FAILED: Scope / policy / validation failure
+    WAITING_APPROVAL --> EXECUTING: Distinct human approves
+    WAITING_APPROVAL --> FAILED: Rejected, cancelled, or expired
+    EXECUTING --> WAITING_APPROVAL: ApprovalRequiredException
+    EXECUTING --> VERIFYING: ChatClient loop finished
+    EXECUTING --> FAILED: LoopGuard / Timeout / Error
+    VERIFYING --> COMPLETED: Write verifiers + Output valid
+    VERIFYING --> FAILED: Verification mismatch / 404
+    COMPLETED --> [*]
+    FAILED --> [*]`
+      },
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "Zero-Trust Security Pipeline",
+        file: "06_SYSTEM_DESIGN_SECURITY_AND_RELIABILITY.md",
+        code: `flowchart TD
+    Req["HTTP Request (Bearer JWT + X-Company-Id + X-Trace-Id)"] --> Trace["TraceCorrelationFilter (Bind traceId & MDC)"]
+    Trace --> Sec["BronxJwtAuthFilter (RSA Signature, exp, iss, tokenUse)"]
+    Sec --> Rev["TokenRevocationService (Redis -> DB token_version)"]
+    Rev --> Ctx["TenantContextHolder + CallerTokenHolder"]
+    Ctx --> AuthZ["Spring Security (anyRequest().authenticated())"]
+    AuthZ --> PreTool["Pre-Tool Gate: ScopePolicyGuard + ToolAuthorizationService"]
+    PreTool --> CrmCall["BronxCrmClient forwards Caller JWT + X-Company-Id"]
+    PreTool -.->|"Allow / Deny / Escalate"| Audit["AuditLogService (REQUIRES_NEW -> ai_audit_logs)"]`
+      },
+      {
+        group: "Lessons (docs/lessons/)",
+        title: "Scope & Limitation Decision Map",
+        file: "07_AGENT_SCOPE_AND_LIMITATIONS.md",
+        code: `flowchart TD
+    In["Incoming User Prompt"] --> Auth{"Valid JWT + token_version\\n+ TenantContext?"}
+    Auth -- "No" --> R401["401 Unauthorized\\n(BronxJwtAuthFilter)"]
+    Auth -- "Yes" --> Inj["ContextValidator\\nScan & escape injection tags"]
+    Inj --> Intent["IntentClassifier\\nClassify Intent & Scope"]
+    Intent -->|"Mixed Analytics + Write\\nwithout confirmScopeChange=true"| Esc["Paused / Escalated\\n(SCOPE_ESCALATION_CONFIRMATION_REQUIRED)"]
+    Intent -->|"Read-Only / General Chat"| RO["AllowedToolPolicy\\nExpose READ_ONLY tools only"]
+    Intent -->|"Explicit Order / Financial Write"| WR["AllowedToolPolicy\\nExpose domain write + read tools"]
+    RO --> Exec["ToolExecutionService\\n(RBAC, TargetUserScoped, LoopGuard)"]
+    WR --> Exec
+    Exec -->|"Missing Permission / Cross-User"| Deny["ToolResult.Unauthorized\\n+ ai_audit_logs (0 CRM calls)"]
+    Exec -->|"Financial / Bulk Write / Low Confidence"| HITL["202 WAITING_APPROVAL\\n(Human != Requester must approve)"]
+    Exec -->|"Permitted & Verified"| Done["201 / SSE run.completed"]`
+      },
+      {
+        group: "AgentFlow (docs/AgentFlow/)",
+        title: "4. Tool Calling & Approvals Gate",
+        file: "4.TOOL_CALLING_AND_APPROVALS.md",
+        code: `flowchart TD
+    A["1. ChatClient invokes @Tool -> ToolExecutionService.execute()"] --> B["2. Bean Validation + Required Idempotency-Key check"]
+    B --> C["3. ToolAuthorizationService: RBAC + TargetUserScoped check"]
+    C -- "No" --> C1["1-TX recordImmediateTerminalExecution (DENIED) -> ToolResult.Unauthorized"]
+    C -- "Yes" --> D["4. ScopePolicyGuard: Tool allowed by AgentPlan?"]
+    D -- "No" --> D1["1-TX Audit SCOPE_DRIFT_BLOCKED -> ToolResult.Unauthorized"]
+    D -- "Yes" --> E{"5. AgentToolExecutionHook:\\nPrior crash committed same JsonNode args?"}
+    E -- "Yes" --> E1["Replay saved ToolResult.Success (0 CRM calls)"]
+    E -- "No" --> F["6. ExecutionLoopGuard: Deadline, max calls (12), duplicate SHA-256 (2)"]
+    F --> G{"7. ApprovalExecutionBridge:\\nHigh-risk / Financial / Low confidence?"}
+    G -- "Pending" --> G1["Save ai_approvals (PENDING) -> ApprovalRequiredException"]
+    G -- "Approved" --> H["8. Redis Resource Lock (if write) + Short TX1"]
+    H --> I["9. RetryPolicyGuard + CrmCircuitBreaker -> BronxCrmClient"]
+    I --> J["10. Short TX2: Save ai_tool_executions + ai_agent_steps -> ToolResult<T>"]`
+      },
+      {
+        group: "AgentFlow (docs/AgentFlow/)",
+        title: "5. Memory & Conversations Flow",
+        file: "5.CONVERSATIONS_MEMORY_AND_SCHEMA.md",
+        code: `flowchart TD
+    A["1. SubmitAgentRunRequest\\n(conversationId or createConversation=true)"] --> B["2. ConversationService Ownership & Status Check"]
+    B --> C["3. MemoryService.buildPromptMemoryNotes()"]
+    C --> D["4. ContextBuilder.buildAgentContext()\\nWrap in <untrusted_memory>"]
+    D --> E["5. ConversationService.loadRecentSpringAiMessages()\\nNewest K=10 turns"]
+    E --> F["6. ModelRoutingService -> ChatClient"]
+    F --> G{"7. Run reaches COMPLETED?"}
+    G -- "Yes" --> H["Append USER + ASSISTANT ai_messages"]
+    H --> I{"Total messages >= 16?"}
+    I -- "Yes" --> J["Compress older turns into CONVERSATION_SUMMARY"]
+    I -- "No" --> K["Done"]
+    G -- "No" --> L["Do not append unverified turn"]`
+      }
+    ];
+
+    let diagrams = [...BUILTIN_DIAGRAMS];
+    let activeIndex = 0;
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    let isDragging = false;
+    let startX = 0;
+    let startY = 0;
+
+    const listEl = document.getElementById("diagramList");
+    const canvasEl = document.getElementById("canvas");
+    const viewportEl = document.getElementById("viewport");
+    const titleEl = document.getElementById("currentTitle");
+    const zoomLabelEl = document.getElementById("zoomLabel");
+
+    function applyTransform() {
+      canvasEl.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+      zoomLabelEl.textContent = `${Math.round(scale * 100)}%`;
+    }
+
+    function fitToViewport() {
+      const svg = canvasEl.querySelector("svg");
+      if (!svg) return;
+      const vw = viewportEl.clientWidth - 48;
+      const vh = viewportEl.clientHeight - 48;
+      const sw = svg.getBoundingClientRect().width / scale || svg.viewBox?.baseVal?.width || 800;
+      const sh = svg.getBoundingClientRect().height / scale || svg.viewBox?.baseVal?.height || 600;
+      scale = Math.max(0.2, Math.min(2.5, Math.min(vw / sw, vh / sh)));
+      panX = Math.max(16, (viewportEl.clientWidth - sw * scale) / 2);
+      panY = 16;
+      applyTransform();
+    }
+
+    async function renderDiagram(index) {
+      activeIndex = index;
+      const item = diagrams[index];
+      titleEl.textContent = `${item.title} (${item.file})`;
+      renderSidebar();
+
+      canvasEl.innerHTML = `<div style="color:#8b949e;padding:24px;">Rendering diagram...</div>`;
+      try {
+        const id = `mmd-${Date.now()}`;
+        const { svg } = await mermaid.render(id, item.code);
+        canvasEl.innerHTML = svg;
+        scale = 1;
+        panX = 24;
+        panY = 24;
+        requestAnimationFrame(fitToViewport);
+      } catch (err) {
+        canvasEl.innerHTML = `<pre style="color:#f87171;padding:20px;">Render error: ${err?.message || err}</pre>`;
+      }
+    }
+
+    function renderSidebar() {
+      const groups = new Map();
+      diagrams.forEach((d, idx) => {
+        if (!groups.has(d.group)) groups.set(d.group, []);
+        groups.get(d.group).push({ ...d, idx });
+      });
+      listEl.innerHTML = "";
+      for (const [group, items] of groups.entries()) {
+        const h = document.createElement("div");
+        h.className = "group-title";
+        h.textContent = group;
+        listEl.appendChild(h);
+        for (const item of items) {
+          const btn = document.createElement("button");
+          btn.className = `diagram-item ${item.idx === activeIndex ? "active" : ""}`;
+          btn.innerHTML = `${item.title}<small>${item.file}</small>`;
+          btn.onclick = () => renderDiagram(item.idx);
+          listEl.appendChild(btn);
+        }
+      }
+    }
+
+    function zoomAt(factor, clientX, clientY) {
+      const rect = viewportEl.getBoundingClientRect();
+      const mx = (clientX ?? rect.left + rect.width / 2) - rect.left;
+      const my = (clientY ?? rect.top + rect.height / 2) - rect.top;
+      const nextScale = Math.max(0.15, Math.min(5, scale * factor));
+      const ratio = nextScale / scale;
+      panX = mx - (mx - panX) * ratio;
+      panY = my - (my - panY) * ratio;
+      scale = nextScale;
+      applyTransform();
+    }
+
+    document.getElementById("zoomInBtn").onclick = () => zoomAt(1.25);
+    document.getElementById("zoomOutBtn").onclick = () => zoomAt(0.8);
+    document.getElementById("fitBtn").onclick = () => fitToViewport();
+    document.getElementById("resetBtn").onclick = () => { scale = 1; panX = 24; panY = 24; applyTransform(); };
+    document.getElementById("fullscreenBtn").onclick = () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    };
+
+    viewportEl.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      zoomAt(e.deltaY < 0 ? 1.12 : 0.89, e.clientX, e.clientY);
+    }, { passive: false });
+
+    viewportEl.addEventListener("mousedown", (e) => {
+      isDragging = true;
+      startX = e.clientX - panX;
+      startY = e.clientY - panY;
+      viewportEl.classList.add("dragging");
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!isDragging) return;
+      panX = e.clientX - startX;
+      panY = e.clientY - startY;
+      applyTransform();
+    });
+    window.addEventListener("mouseup", () => {
+      isDragging = false;
+      viewportEl.classList.remove("dragging");
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "=" || e.key === "+") zoomAt(1.2);
+      if (e.key === "-") zoomAt(0.83);
+      if (e.key === "0") { scale = 1; panX = 24; panY = 24; applyTransform(); }
+    });
+
+    document.getElementById("mdFileInput").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      const blocks = [...text.matchAll(/```mermaid\s*\n([\s\S]*?)```/g)];
+      if (blocks.length === 0) {
+        alert(`No \`\`\`mermaid blocks found in ${file.name}`);
+        return;
+      }
+      const loaded = blocks.map((m, i) => ({
+        group: `Loaded: ${file.name}`,
+        title: `Diagram #${i + 1}`,
+        file: file.name,
+        code: m[1].trim()
+      }));
+      diagrams = [...loaded, ...BUILTIN_DIAGRAMS];
+      renderDiagram(0);
+    });
+
+    renderDiagram(0);
+  </script>
+</body>
+</html>

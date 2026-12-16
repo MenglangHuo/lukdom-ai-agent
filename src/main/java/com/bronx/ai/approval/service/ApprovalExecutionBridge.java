@@ -1,16 +1,17 @@
 package com.bronx.ai.approval.service;
 
 import com.bronx.ai.approval.config.ApprovalProperties;
-import com.bronx.ai.approval.domain.AiApproval;
-import com.bronx.ai.approval.domain.AiApprovalRepository;
-import com.bronx.ai.approval.domain.ApprovalStatus;
-import com.bronx.ai.audit.AuditLogService;
-import com.bronx.ai.audit.AuditOutcome;
-import com.bronx.ai.security.TenantContextHolder;
-import com.bronx.ai.tools.ToolDescriptor;
-import com.bronx.ai.tools.ToolRegistry;
-import com.bronx.ai.tools.audit.ApprovalExecutionHook;
-import com.bronx.ai.tools.audit.ToolExecutionHook;
+import com.bronx.ai.approval.dto.ApprovalProposal;
+import com.bronx.ai.approval.entity.AiApproval;
+import com.bronx.ai.approval.repository.AiApprovalRepository;
+import com.bronx.ai.approval.enums.ApprovalStatus;
+import com.bronx.ai.audit.service.AuditLogService;
+import com.bronx.ai.audit.enums.AuditOutcome;
+import com.bronx.ai.security.context.TenantContextHolder;
+import com.bronx.ai.tools.dto.ToolDescriptor;
+import com.bronx.ai.tools.service.ToolRegistry;
+import com.bronx.ai.tools.service.ApprovalExecutionHook;
+import com.bronx.ai.tools.service.ToolExecutionHook;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.ToolCallback;

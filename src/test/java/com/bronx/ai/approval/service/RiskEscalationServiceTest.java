@@ -1,8 +1,8 @@
 package com.bronx.ai.approval.service;
 
 import com.bronx.ai.approval.config.ApprovalProperties;
-import com.bronx.ai.tools.ToolDescriptor;
-import com.bronx.ai.tools.ToolRiskLevel;
+import com.bronx.ai.tools.dto.ToolDescriptor;
+import com.bronx.ai.tools.enums.ToolRiskLevel;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
