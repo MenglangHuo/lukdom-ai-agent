@@ -8,6 +8,8 @@ import java.util.UUID;
 
 public record DocumentResponse(
         UUID id,
+        Long companyId,
+        boolean global,
         String title,
         AiDocument.DocumentSourceType sourceType,
         String sourceRef,
@@ -20,6 +22,8 @@ public record DocumentResponse(
     public static DocumentResponse from(DocumentIngestionService.IngestResult result) {
         return new DocumentResponse(
                 result.documentId(),
+                result.companyId(),
+                result.global(),
                 result.title(),
                 result.sourceType(),
                 result.sourceRef(),

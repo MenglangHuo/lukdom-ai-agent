@@ -418,6 +418,116 @@ class RagPipelineIntegrationTest {
         assertThat(company505Upload.getBody().id()).isNotEqualTo(docId);
     }
 
+    @Test
+    void sharesGlobalPoliciesAcrossAllCompaniesWhileIsolatingTenantOverridesAndGuardrails() throws Exception {
+        RestClient client = RestClient.builder().baseUrl("http://localhost:" + port).build();
+        String company101AdminJwt = issueAccessToken(101L, 1001L, List.of("ROLE_ADMIN"));
+        String company202EmployeeJwt = issueAccessToken(202L, 2002L, List.of("ROLE_USER"));
+        String systemAdminJwt = issueAccessToken(101L, 1L, List.of("ROLE_SYSTEM_ADMIN"));
+
+        // 1. Company admin cannot upload a GLOBAL baseline policy -> 403 Forbidden
+        Integer forbiddenGlobalUpload = client.post()
+                .uri("/api/v1/documents")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + company101AdminJwt)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new IngestDocumentRequest(
+                        "Unauthorized Global Stock Policy",
+                        AiDocument.DocumentSourceType.TEXT,
+                        null,
+                        "Global warehouse stock policy attempt.",
+                        null,
+                        true
+                ))
+                .exchange((req, res) -> res.getStatusCode().value());
+        assertThat(forbiddenGlobalUpload).isEqualTo(403);
+
+        // 2. SYSTEM_ADMIN uploads a shared GLOBAL stock & supplier-return policy
+        ResponseEntity<DocumentResponse> globalCreated = client.post()
+                .uri("/api/v1/documents")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + systemAdminJwt)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new IngestDocumentRequest(
+                        "Global Stock & Supplier Return Policy",
+                        AiDocument.DocumentSourceType.TEXT,
+                        "docs/policies/06-Warehouse-Imports-Supplier-Returns-And-Adjustments-Policy.md",
+                        "Global warehouse stock rule: supplier returns recalculate warehouse avgCost and adjust inventory.",
+                        null,
+                        true
+                ))
+                .retrieve()
+                .toEntity(DocumentResponse.class);
+        assertThat(globalCreated.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(globalCreated.getBody()).isNotNull();
+        assertThat(globalCreated.getBody().global()).isTrue();
+        assertThat(globalCreated.getBody().companyId()).isNull();
+        UUID globalDocId = globalCreated.getBody().id();
+
+        // 3. Company 101 uploads its own company-only override policy (not visible to Company 202)
+        ResponseEntity<DocumentResponse> tenant101Created = client.post()
+                .uri("/api/v1/documents")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + company101AdminJwt)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new IngestDocumentRequest(
+                        "Company 101 Custom Stock Rule",
+                        AiDocument.DocumentSourceType.TEXT,
+                        null,
+                        "Company 101 override: damaged warehouse inventory write-off requires CFO approval.",
+                        null,
+                        false
+                ))
+                .retrieve()
+                .toEntity(DocumentResponse.class);
+        assertThat(tenant101Created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(tenant101Created.getBody()).isNotNull();
+        assertThat(tenant101Created.getBody().global()).isFalse();
+        assertThat(tenant101Created.getBody().companyId()).isEqualTo(101L);
+
+        // 4. Company 101 search sees BOTH Company 101 rule and GLOBAL baseline
+        RagSearchResponse company101Search = client.post()
+                .uri("/api/v1/documents/search")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + company101AdminJwt)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new RagSearchRequest("warehouse inventory stock rules", 5, 0.45, null))
+                .retrieve()
+                .body(RagSearchResponse.class);
+        assertThat(company101Search).isNotNull();
+        assertThat(company101Search.chunks())
+                .extracting(RagSearchResponse.RetrievedChunkDto::documentTitle)
+                .containsExactlyInAnyOrder(
+                        "Company 101 Custom Stock Rule",
+                        "Global Stock & Supplier Return Policy");
+        assertThat(company101Search.boundedUserPrompt())
+                .contains("scope=COMPANY")
+                .contains("scope=GLOBAL");
+
+        // 5. Company 202 search sees ONLY the GLOBAL baseline (zero leakage of Company 101 policy)
+        RagSearchResponse company202Search = client.post()
+                .uri("/api/v1/documents/search")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + company202EmployeeJwt)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(new RagSearchRequest("warehouse inventory stock rules", 5, 0.45, null))
+                .retrieve()
+                .body(RagSearchResponse.class);
+        assertThat(company202Search).isNotNull();
+        assertThat(company202Search.chunks()).hasSize(1);
+        assertThat(company202Search.chunks().getFirst().documentTitle())
+                .isEqualTo("Global Stock & Supplier Return Policy");
+        assertThat(company202Search.chunks().getFirst().global()).isTrue();
+
+        // 6. Company 101 Admin cannot modify or delete GLOBAL policies (403 Forbidden), whereas SYSTEM_ADMIN can
+        Integer forbiddenGlobalDelete = client.delete()
+                .uri("/api/v1/documents/" + globalDocId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + company101AdminJwt)
+                .exchange((req, res) -> res.getStatusCode().value());
+        assertThat(forbiddenGlobalDelete).isEqualTo(403);
+
+        Integer allowedGlobalDelete = client.delete()
+                .uri("/api/v1/documents/" + globalDocId)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + systemAdminJwt)
+                .exchange((req, res) -> res.getStatusCode().value());
+        assertThat(allowedGlobalDelete).isEqualTo(204);
+    }
+
     private void setupMockEmbeddingsOnly() {
         reset(embeddingModel);
         when(embeddingModel.embed(anyString())).thenAnswer(inv -> encodeTopicVector(inv.getArgument(0)));

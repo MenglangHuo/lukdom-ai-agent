@@ -217,6 +217,54 @@ class IntentClassifierAndPlanValidatorTest {
         assertThat(twoSentenceMixed.confirmationRequired()).isTrue();
     }
 
+    @Test
+    void classifiesKhmerAndMixedKhmerEnglishPromptsAccurately() {
+        // 1. Mixed Khmer+English read query -> CRM_QA (READ_ONLY)
+        IntentClassifier.Classification mixedRead =
+                classifier.classify("សូមពិនិត្យ stock សម្រាប់ SKU-100 និង Order #45", false);
+        assertThat(mixedRead.intent()).isEqualTo(AgentIntent.CRM_QA);
+        assertThat(mixedRead.confirmationRequired()).isFalse();
+
+        // 2. Khmer policy question mentioning void invoice -> CRM_QA (READ_ONLY, no write escalation)
+        IntentClassifier.Classification khmerPolicy =
+                classifier.classify("តើគោលការណ៍សម្រាប់ void invoice និង បង្កើត order មានអ្វីខ្លះ?", false);
+        assertThat(khmerPolicy.intent()).isEqualTo(AgentIntent.CRM_QA);
+        assertThat(khmerPolicy.confirmationRequired()).isFalse();
+        assertThat(planValidator.buildAndValidate(khmerPolicy).writesPermitted()).isFalse();
+
+        // 3. Explicit mixed Khmer+English write commands
+        IntentClassifier.Classification khmerOrderWrite =
+                classifier.classify("បង្កើតការបញ្ជាទិញថ្មីសម្រាប់អតិថិជន 42", false);
+        assertThat(khmerOrderWrite.intent()).isEqualTo(AgentIntent.ORDER_MUTATION);
+        assertThat(planValidator.buildAndValidate(khmerOrderWrite).writesPermitted()).isTrue();
+
+        IntentClassifier.Classification mixedInvoiceWrite =
+                classifier.classify("បង្កើត invoice សម្រាប់ order #5001", false);
+        assertThat(mixedInvoiceWrite.intent()).isEqualTo(AgentIntent.FINANCIAL_MUTATION);
+        assertThat(planValidator.buildAndValidate(mixedInvoiceWrite).allowedTools())
+                .contains("issueInvoice");
+
+        // 4. Mixed Khmer analytics + write command triggers scope escalation confirmation
+        IntentClassifier.Classification khmerMixedScope =
+                classifier.classify("សង្ខេបចំណូលខែនេះ ហើយបង្កើត invoice សម្រាប់ customer #42", false);
+        assertThat(khmerMixedScope.intent()).isEqualTo(AgentIntent.ANALYTICS_REPORTING);
+        assertThat(khmerMixedScope.confirmationRequired()).isTrue();
+
+        // 5. Everyday spoken Khmer chat signals (ឆែក, កុម្ម៉ង់, ជិតអស់ស្តុក, កត់ត្រា, លក់បាន)
+        assertThat(classifier.classify("ឆែកប្រូម៉ូសិន និង តម្លៃ ផលិតផលថ្មី", false).intent())
+                .isEqualTo(AgentIntent.CRM_QA);
+        assertThat(classifier.classify("ទំនិញណាខ្លះជិតអស់ស្តុក និង លក់បានប្រចាំខែនេះ?", false).intent())
+                .isEqualTo(AgentIntent.ANALYTICS_REPORTING);
+        assertThat(classifier.classify("បង្កើតកុម្ម៉ង់សម្រាប់អតិថិជន 88", false).intent())
+                .isEqualTo(AgentIntent.ORDER_MUTATION);
+        assertThat(classifier.classify("កត់ត្រា payment សម្រាប់ invoice #901", false).intent())
+                .isEqualTo(AgentIntent.FINANCIAL_MUTATION);
+        assertThat(classifier.classify("តើអតិថិជនអាចកុម្ម៉ង់ទំនិញលើស credit limit បានទេ?", false).intent())
+                .isEqualTo(AgentIntent.CRM_QA);
+        assertThat(classifier.classify("សួស្តី! តើអ្នកអាចជួយអ្វីខ្ញុំបានខ្លះ?", false).intent())
+                .isEqualTo(AgentIntent.GENERAL_CHAT);
+    }
+
     private static ToolCallback callbackWithName(String name) {
         ToolCallback cb = mock(ToolCallback.class);
         when(cb.getToolDefinition())

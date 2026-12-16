@@ -2,15 +2,19 @@ package com.bronx.ai.rag.service;
 
 import com.bronx.ai.common.exception.DuplicateDocumentException;
 import com.bronx.ai.common.exception.ResourceNotFoundException;
+import com.bronx.ai.common.util.KhmerTextNormalizer;
+import com.bronx.ai.context.service.TokenEstimator;
 import com.bronx.ai.rag.config.RagProperties;
 import com.bronx.ai.rag.entity.AiDocument;
 import com.bronx.ai.rag.entity.AiDocumentChunk;
 import com.bronx.ai.rag.repository.AiDocumentChunkRepository;
 import com.bronx.ai.rag.repository.AiDocumentRepository;
-import com.bronx.ai.security.dto.TenantContext;
 import com.bronx.ai.security.context.TenantContextHolder;
+import com.bronx.ai.security.dto.TenantContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
@@ -33,11 +37,12 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Orchestrates tenant-scoped document ingestion, updates, listing, and deletion.
+ * Orchestrates tenant-scoped and platform-global document ingestion, updates, listing, and deletion.
  *
- * <p>Enforces company-admin / document-management RBAC for mutations, splits database
- * transactions around slow {@link EmbeddingService} HTTP calls, and keeps existing
- * active policy chunks live while replacement embeddings are generated.</p>
+ * <p>Enforces {@code SYSTEM_ADMIN} RBAC for platform-global documents ({@code company_id IS NULL})
+ * and company-admin / {@code DOCUMENT:*} RBAC for company-only documents, splits database
+ * transactions around slow {@link EmbeddingService} HTTP calls, and keeps existing active policy
+ * chunks live while replacement embeddings are generated.</p>
  */
 @Service
 public class DocumentIngestionService {
@@ -52,6 +57,7 @@ public class DocumentIngestionService {
     private final RagProperties ragProperties;
     private final TransactionTemplate transactionTemplate;
     private final JsonMapper jsonMapper;
+    private final TokenEstimator tokenEstimator;
 
     public DocumentIngestionService(
             AiDocumentRepository documentRepository,
@@ -63,6 +69,22 @@ public class DocumentIngestionService {
             TransactionTemplate transactionTemplate,
             JsonMapper jsonMapper
     ) {
+        this(documentRepository, chunkRepository, vectorStore, chunkingService,
+                embeddingService, ragProperties, transactionTemplate, jsonMapper, null);
+    }
+
+    @Autowired
+    public DocumentIngestionService(
+            AiDocumentRepository documentRepository,
+            AiDocumentChunkRepository chunkRepository,
+            DocumentVectorStore vectorStore,
+            ChunkingService chunkingService,
+            EmbeddingService embeddingService,
+            RagProperties ragProperties,
+            TransactionTemplate transactionTemplate,
+            JsonMapper jsonMapper,
+            ObjectProvider<TokenEstimator> tokenEstimatorProvider
+    ) {
         this.documentRepository = documentRepository;
         this.chunkRepository = chunkRepository;
         this.vectorStore = vectorStore;
@@ -71,6 +93,9 @@ public class DocumentIngestionService {
         this.ragProperties = ragProperties;
         this.transactionTemplate = transactionTemplate;
         this.jsonMapper = jsonMapper;
+        this.tokenEstimator = tokenEstimatorProvider != null
+                ? tokenEstimatorProvider.getIfAvailable(TokenEstimator::new)
+                : new TokenEstimator();
     }
 
     public record IngestCommand(
@@ -78,11 +103,24 @@ public class DocumentIngestionService {
             AiDocument.DocumentSourceType sourceType,
             String sourceRef,
             String content,
-            Map<String, Object> metadata
-    ) {}
+            Map<String, Object> metadata,
+            boolean global
+    ) {
+        public IngestCommand(
+                String title,
+                AiDocument.DocumentSourceType sourceType,
+                String sourceRef,
+                String content,
+                Map<String, Object> metadata
+        ) {
+            this(title, sourceType, sourceRef, content, metadata, false);
+        }
+    }
 
     public record IngestResult(
             UUID documentId,
+            Long companyId,
+            boolean global,
             String title,
             AiDocument.DocumentSourceType sourceType,
             String sourceRef,
@@ -91,32 +129,51 @@ public class DocumentIngestionService {
             boolean deduplicated,
             Instant createdAt,
             Instant updatedAt
-    ) {}
+    ) {
+        public IngestResult(
+                UUID documentId,
+                String title,
+                AiDocument.DocumentSourceType sourceType,
+                String sourceRef,
+                AiDocument.DocumentStatus status,
+                int chunkCount,
+                boolean deduplicated,
+                Instant createdAt,
+                Instant updatedAt
+        ) {
+            this(documentId, null, false, title, sourceType, sourceRef, status, chunkCount,
+                    deduplicated, createdAt, updatedAt);
+        }
+    }
 
     public IngestResult ingest(IngestCommand command) {
         TenantContext caller = TenantContextHolder.get();
-        requireManagePermission(caller, "DOCUMENT:WRITE");
+        boolean isGlobal = command.global();
+        if (isGlobal) {
+            requireGlobalAdminPermission(caller);
+        } else {
+            requireManagePermission(caller, "DOCUMENT:WRITE");
+        }
 
-        long companyId = caller.companyId();
+        Long targetCompanyId = isGlobal ? null : caller.companyId();
         long userId = caller.userId();
 
-        String normalizedContent = command.content().strip();
-        String contentHash = sha256Hex(normalizedContent);
+        String normalizedContent = KhmerTextNormalizer.normalize(command.content());
+        String contentHash = sha256Hex(KhmerTextNormalizer.normalizeForMatching(normalizedContent));
         String metadataJson = serializeMetadata(command.metadata());
 
         // Short TX 1: Idempotency check duplicate & PENDING registration save to ai_documents
         PendingRegistration registration = transactionTemplate.execute(status -> {
-            Optional<AiDocument> existingOpt =
-                    documentRepository.findByCompanyIdAndContentHash(companyId, contentHash);
+            Optional<AiDocument> existingOpt = findByScopeAndHash(targetCompanyId, contentHash);
             if (existingOpt.isPresent()) {
                 AiDocument existing = existingOpt.get();
                 if (existing.getStatus() == AiDocument.DocumentStatus.ACTIVE) {
-                    long count = chunkRepository.countByDocumentIdAndCompanyId(existing.getId(), companyId);
-                    return new PendingRegistration(existing.getId(), existing.getTitle(),
-                            existing.getSourceType(), existing.getSourceRef(), existing.getCreatedAt(),
-                            existing.getUpdatedAt(), (int) count, true);
+                    long count = chunkRepository.countByDocumentIdAndScope(existing.getId(), targetCompanyId);
+                    return new PendingRegistration(existing.getId(), targetCompanyId, isGlobal,
+                            existing.getTitle(), existing.getSourceType(), existing.getSourceRef(),
+                            existing.getCreatedAt(), existing.getUpdatedAt(), (int) count, true);
                 }
-                chunkRepository.deleteByDocumentIdAndCompanyId(existing.getId(), companyId);
+                chunkRepository.deleteByDocumentIdAndScope(existing.getId(), targetCompanyId);
                 existing.setTitle(command.title().strip());
                 existing.setSourceType(command.sourceType());
                 existing.setSourceRef(command.sourceRef());
@@ -124,13 +181,13 @@ public class DocumentIngestionService {
                 existing.setUploadedBy(userId);
                 existing.setStatus(AiDocument.DocumentStatus.PENDING);
                 AiDocument saved = documentRepository.save(existing);
-                return new PendingRegistration(saved.getId(), saved.getTitle(),
-                        saved.getSourceType(), saved.getSourceRef(), saved.getCreatedAt(),
-                        saved.getUpdatedAt(), 0, false);
+                return new PendingRegistration(saved.getId(), targetCompanyId, isGlobal,
+                        saved.getTitle(), saved.getSourceType(), saved.getSourceRef(),
+                        saved.getCreatedAt(), saved.getUpdatedAt(), 0, false);
             }
 
             AiDocument doc = new AiDocument(
-                    companyId,
+                    targetCompanyId,
                     command.sourceType(),
                     command.sourceRef(),
                     command.title().strip(),
@@ -140,9 +197,9 @@ public class DocumentIngestionService {
                     userId
             );
             AiDocument saved = documentRepository.save(doc);
-            return new PendingRegistration(saved.getId(), saved.getTitle(),
-                    saved.getSourceType(), saved.getSourceRef(), saved.getCreatedAt(),
-                    saved.getUpdatedAt(), 0, false);
+            return new PendingRegistration(saved.getId(), targetCompanyId, isGlobal,
+                    saved.getTitle(), saved.getSourceType(), saved.getSourceRef(),
+                    saved.getCreatedAt(), saved.getUpdatedAt(), 0, false);
         });
 
         if (registration == null) {
@@ -150,11 +207,13 @@ public class DocumentIngestionService {
         }
         if (registration.alreadyActive()) {
             log.atInfo()
-                    .addKeyValue("companyId", companyId)
+                    .addKeyValue("companyId", targetCompanyId != null ? targetCompanyId : "GLOBAL")
                     .addKeyValue("documentId", registration.documentId())
                     .log("Document ingestion skipped (content hash already ACTIVE)");
             return new IngestResult(
                     registration.documentId(),
+                    registration.companyId(),
+                    registration.global(),
                     registration.title(),
                     registration.sourceType(),
                     registration.sourceRef(),
@@ -173,7 +232,7 @@ public class DocumentIngestionService {
                 ragProperties.chunkOverlapChars()
         );
         if (chunkTexts.isEmpty()) {
-            markFailed(registration.documentId(), companyId);
+            markFailed(registration.documentId(), targetCompanyId);
             throw new IllegalArgumentException("Document content produced zero indexable chunks");
         }
 
@@ -181,30 +240,33 @@ public class DocumentIngestionService {
         try {
             vectorLiterals = embeddingService.embedBatchAsVectorLiterals(chunkTexts);
         } catch (RuntimeException ex) {
-            markFailed(registration.documentId(), companyId);
+            markFailed(registration.documentId(), targetCompanyId);
             throw ex;
         }
 
         // Short TX 2: persist chunks, bind pgvector columns, mark document ACTIVE
         Instant completedAt = transactionTemplate.execute(status -> {
-            AiDocument managedDoc = documentRepository.findByIdAndCompanyId(registration.documentId(), companyId)
+            AiDocument managedDoc = findByScopeAndId(registration.documentId(), targetCompanyId)
                     .orElseThrow(() -> new IllegalStateException("Registered document disappeared: " + registration.documentId()));
 
-            persistChunksAndVectors(companyId, managedDoc, chunkTexts, vectorLiterals);
+            persistChunksAndVectors(targetCompanyId, managedDoc, chunkTexts, vectorLiterals);
 
             Instant now = Instant.now();
-            documentRepository.updateStatus(managedDoc.getId(), companyId, AiDocument.DocumentStatus.ACTIVE, now);
+            documentRepository.updateStatus(managedDoc.getId(), targetCompanyId, AiDocument.DocumentStatus.ACTIVE, now);
             return now;
         });
 
         log.atInfo()
-                .addKeyValue("companyId", companyId)
+                .addKeyValue("companyId", targetCompanyId != null ? targetCompanyId : "GLOBAL")
+                .addKeyValue("global", isGlobal)
                 .addKeyValue("documentId", registration.documentId())
                 .addKeyValue("chunkCount", chunkTexts.size())
                 .log("Ingested and indexed RAG document");
 
         return new IngestResult(
                 registration.documentId(),
+                targetCompanyId,
+                isGlobal,
                 registration.title(),
                 registration.sourceType(),
                 registration.sourceRef(),
@@ -217,32 +279,37 @@ public class DocumentIngestionService {
     }
 
     /**
-     * Updates an existing company document (metadata-only if content hash is unchanged,
-     * or atomic chunk/vector replacement when content changes). Existing active chunks remain
-     * searchable until replacement embeddings succeed.
+     * Updates an existing company or global document (metadata-only if content hash is unchanged,
+     * or atomic chunk/vector replacement when content changes). Updating a global document requires
+     * {@code SYSTEM_ADMIN}.
      */
     public IngestResult updateDocument(UUID documentId, IngestCommand command) {
         TenantContext caller = TenantContextHolder.get();
         requireManagePermission(caller, "DOCUMENT:WRITE");
 
-        long companyId = caller.companyId();
+        long callerCompanyId = caller.companyId();
         long userId = caller.userId();
 
-        String normalizedContent = command.content().strip();
-        String newContentHash = sha256Hex(normalizedContent);
+        String normalizedContent = KhmerTextNormalizer.normalize(command.content());
+        String newContentHash = sha256Hex(KhmerTextNormalizer.normalizeForMatching(normalizedContent));
         String metadataJson = serializeMetadata(command.metadata());
 
-        // Short TX 1: Validate existence, tenant ownership, hash uniqueness, and handle metadata-only update
+        // Short TX 1: Validate existence, scope ownership, hash uniqueness, and metadata-only update
         UpdatePrep prep = transactionTemplate.execute(status -> {
-            AiDocument existing = documentRepository.findByIdAndCompanyId(documentId, companyId)
+            AiDocument existing = documentRepository.findByIdAccessibleToCompany(documentId, callerCompanyId)
                     .filter(doc -> doc.getStatus() != AiDocument.DocumentStatus.DELETED)
                     .orElseThrow(() -> new ResourceNotFoundException("Document not found: " + documentId));
 
-            Optional<AiDocument> colliding =
-                    documentRepository.findByCompanyIdAndContentHash(companyId, newContentHash);
+            boolean docIsGlobal = existing.isGlobal();
+            if (docIsGlobal) {
+                requireGlobalAdminPermission(caller);
+            }
+            Long scopeCompanyId = existing.getCompanyId();
+
+            Optional<AiDocument> colliding = findByScopeAndHash(scopeCompanyId, newContentHash);
             if (colliding.isPresent() && !colliding.get().getId().equals(documentId)) {
                 throw new DuplicateDocumentException(
-                        "Another document in this company already has identical content: " + colliding.get().getId());
+                        "Another document in this scope already has identical content: " + colliding.get().getId());
             }
 
             if (newContentHash.equals(existing.getContentHash())
@@ -253,23 +320,28 @@ public class DocumentIngestionService {
                 existing.setMetadata(metadataJson);
                 existing.setUploadedBy(userId);
                 AiDocument saved = documentRepository.saveAndFlush(existing);
-                int chunkCount = (int) chunkRepository.countByDocumentIdAndCompanyId(saved.getId(), companyId);
-                return new UpdatePrep(saved.getCreatedAt(), saved.getUpdatedAt(), chunkCount, false);
+                int chunkCount = (int) chunkRepository.countByDocumentIdAndScope(saved.getId(), scopeCompanyId);
+                return new UpdatePrep(scopeCompanyId, docIsGlobal, saved.getCreatedAt(), saved.getUpdatedAt(), chunkCount, false);
             }
 
-            return new UpdatePrep(existing.getCreatedAt(), existing.getUpdatedAt(), 0, true);
+            return new UpdatePrep(scopeCompanyId, docIsGlobal, existing.getCreatedAt(), existing.getUpdatedAt(), 0, true);
         });
 
         if (prep == null) {
             throw new IllegalStateException("Document update preparation returned null");
         }
+        Long scopeCompanyId = prep.companyId();
+        boolean docIsGlobal = prep.global();
+
         if (!prep.contentChanged()) {
             log.atInfo()
-                    .addKeyValue("companyId", companyId)
+                    .addKeyValue("companyId", scopeCompanyId != null ? scopeCompanyId : "GLOBAL")
                     .addKeyValue("documentId", documentId)
                     .log("Updated RAG document metadata without re-embedding");
             return new IngestResult(
                     documentId,
+                    scopeCompanyId,
+                    docIsGlobal,
                     command.title().strip(),
                     command.sourceType(),
                     command.sourceRef(),
@@ -282,7 +354,6 @@ public class DocumentIngestionService {
         }
 
         // Step 2 (OUTSIDE DB transaction): chunk & embed replacement content
-        // Note: existing ACTIVE chunks stay live until TX 2 swaps them atomically.
         List<String> chunkTexts = chunkingService.chunk(
                 normalizedContent,
                 ragProperties.chunkSizeChars(),
@@ -295,14 +366,14 @@ public class DocumentIngestionService {
 
         // Short TX 2: atomically purge old chunks, write new chunks + vectors, and update doc fields
         Instant updatedAt = transactionTemplate.execute(status -> {
-            AiDocument managedDoc = documentRepository.findByIdAndCompanyId(documentId, companyId)
+            AiDocument managedDoc = findByScopeAndId(documentId, scopeCompanyId)
                     .filter(doc -> doc.getStatus() != AiDocument.DocumentStatus.DELETED)
                     .orElseThrow(() -> new ResourceNotFoundException("Document not found: " + documentId));
 
-            chunkRepository.deleteByDocumentIdAndCompanyId(documentId, companyId);
+            chunkRepository.deleteByDocumentIdAndScope(documentId, scopeCompanyId);
             chunkRepository.flush();
 
-            persistChunksAndVectors(companyId, managedDoc, chunkTexts, vectorLiterals);
+            persistChunksAndVectors(scopeCompanyId, managedDoc, chunkTexts, vectorLiterals);
 
             managedDoc.setTitle(command.title().strip());
             managedDoc.setSourceType(command.sourceType());
@@ -316,13 +387,16 @@ public class DocumentIngestionService {
         });
 
         log.atInfo()
-                .addKeyValue("companyId", companyId)
+                .addKeyValue("companyId", scopeCompanyId != null ? scopeCompanyId : "GLOBAL")
+                .addKeyValue("global", docIsGlobal)
                 .addKeyValue("documentId", documentId)
                 .addKeyValue("chunkCount", chunkTexts.size())
                 .log("Updated RAG document content and re-indexed vectors");
 
         return new IngestResult(
                 documentId,
+                scopeCompanyId,
+                docIsGlobal,
                 command.title().strip(),
                 command.sourceType(),
                 command.sourceRef(),
@@ -337,11 +411,13 @@ public class DocumentIngestionService {
     @Transactional(readOnly = true)
     public Page<IngestResult> listActiveDocuments(Pageable pageable) {
         long companyId = TenantContextHolder.get().companyId();
-        return documentRepository.findByCompanyIdAndStatus(companyId, AiDocument.DocumentStatus.ACTIVE, pageable)
+        return documentRepository.findGlobalOrCompanyByStatus(companyId, AiDocument.DocumentStatus.ACTIVE, pageable)
                 .map(doc -> {
-                    int count = (int) chunkRepository.countByDocumentIdAndCompanyId(doc.getId(), companyId);
+                    int count = (int) chunkRepository.countByDocumentIdAndScope(doc.getId(), doc.getCompanyId());
                     return new IngestResult(
                             doc.getId(),
+                            doc.getCompanyId(),
+                            doc.isGlobal(),
                             doc.getTitle(),
                             doc.getSourceType(),
                             doc.getSourceRef(),
@@ -357,12 +433,14 @@ public class DocumentIngestionService {
     @Transactional(readOnly = true)
     public Optional<IngestResult> getDocument(UUID documentId) {
         long companyId = TenantContextHolder.get().companyId();
-        return documentRepository.findByIdAndCompanyId(documentId, companyId)
+        return documentRepository.findByIdAccessibleToCompany(documentId, companyId)
                 .filter(doc -> doc.getStatus() != AiDocument.DocumentStatus.DELETED)
                 .map(doc -> {
-                    int count = (int) chunkRepository.countByDocumentIdAndCompanyId(doc.getId(), companyId);
+                    int count = (int) chunkRepository.countByDocumentIdAndScope(doc.getId(), doc.getCompanyId());
                     return new IngestResult(
                             doc.getId(),
+                            doc.getCompanyId(),
+                            doc.isGlobal(),
                             doc.getTitle(),
                             doc.getSourceType(),
                             doc.getSourceRef(),
@@ -380,15 +458,20 @@ public class DocumentIngestionService {
         TenantContext caller = TenantContextHolder.get();
         requireManagePermission(caller, "DOCUMENT:DELETE");
 
-        long companyId = caller.companyId();
-        Optional<AiDocument> docOpt = documentRepository.findByIdAndCompanyId(documentId, companyId);
+        long callerCompanyId = caller.companyId();
+        Optional<AiDocument> docOpt = documentRepository.findByIdAccessibleToCompany(documentId, callerCompanyId);
         if (docOpt.isEmpty() || docOpt.get().getStatus() == AiDocument.DocumentStatus.DELETED) {
             return false;
         }
-        chunkRepository.deleteByDocumentIdAndCompanyId(documentId, companyId);
-        documentRepository.updateStatus(documentId, companyId, AiDocument.DocumentStatus.DELETED, Instant.now());
+        AiDocument target = docOpt.get();
+        if (target.isGlobal()) {
+            requireGlobalAdminPermission(caller);
+        }
+        Long scopeCompanyId = target.getCompanyId();
+        chunkRepository.deleteByDocumentIdAndScope(documentId, scopeCompanyId);
+        documentRepository.updateStatus(documentId, scopeCompanyId, AiDocument.DocumentStatus.DELETED, Instant.now());
         log.atInfo()
-                .addKeyValue("companyId", companyId)
+                .addKeyValue("companyId", scopeCompanyId != null ? scopeCompanyId : "GLOBAL")
                 .addKeyValue("documentId", documentId)
                 .log("Soft-deleted RAG document and purged chunks");
         return true;
@@ -405,8 +488,20 @@ public class DocumentIngestionService {
         }
     }
 
+    private Optional<AiDocument> findByScopeAndHash(Long companyId, String contentHash) {
+        return companyId == null
+                ? documentRepository.findByCompanyIdIsNullAndContentHash(contentHash)
+                : documentRepository.findByCompanyIdAndContentHash(companyId, contentHash);
+    }
+
+    private Optional<AiDocument> findByScopeAndId(UUID id, Long companyId) {
+        return companyId == null
+                ? documentRepository.findByIdAndCompanyIdIsNull(id)
+                : documentRepository.findByIdAndCompanyId(id, companyId);
+    }
+
     private void persistChunksAndVectors(
-            long companyId,
+            Long companyId,
             AiDocument managedDoc,
             List<String> chunkTexts,
             List<String> vectorLiterals
@@ -414,7 +509,7 @@ public class DocumentIngestionService {
         List<AiDocumentChunk> chunksToSave = new ArrayList<>(chunkTexts.size());
         for (int i = 0; i < chunkTexts.size(); i++) {
             String text = chunkTexts.get(i);
-            int approxTokens = Math.max(1, (int) Math.ceil(text.length() / 4.0d));
+            int approxTokens = Math.max(1, tokenEstimator.estimateTokens(text));
             chunksToSave.add(new AiDocumentChunk(
                     companyId,
                     managedDoc,
@@ -442,7 +537,14 @@ public class DocumentIngestionService {
         }
     }
 
-    private void markFailed(UUID documentId, long companyId) {
+    private static void requireGlobalAdminPermission(TenantContext caller) {
+        if (!caller.isSystemAdmin()) {
+            throw new AccessDeniedException(
+                    "Only SYSTEM_ADMIN can create, modify, or delete platform-global baseline documents");
+        }
+    }
+
+    private void markFailed(UUID documentId, Long companyId) {
         transactionTemplate.executeWithoutResult(status ->
                 documentRepository.updateStatus(documentId, companyId, AiDocument.DocumentStatus.FAILED, Instant.now())
         );
@@ -471,6 +573,8 @@ public class DocumentIngestionService {
 
     private record PendingRegistration(
             UUID documentId,
+            Long companyId,
+            boolean global,
             String title,
             AiDocument.DocumentSourceType sourceType,
             String sourceRef,
@@ -481,6 +585,8 @@ public class DocumentIngestionService {
     ) {}
 
     private record UpdatePrep(
+            Long companyId,
+            boolean global,
             Instant createdAt,
             Instant updatedAt,
             int existingChunkCount,

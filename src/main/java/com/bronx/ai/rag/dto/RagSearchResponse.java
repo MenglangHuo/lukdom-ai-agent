@@ -26,7 +26,8 @@ public record RagSearchResponse(
             String sourceRef,
             int chunkIndex,
             String content,
-            double similarityScore
+            double similarityScore,
+            boolean global
     ) {
         public static RetrievedChunkDto from(RetrievedChunk chunk) {
             return new RetrievedChunkDto(
@@ -37,7 +38,8 @@ public record RagSearchResponse(
                     chunk.sourceRef(),
                     chunk.chunkIndex(),
                     chunk.content(),
-                    chunk.similarityScore()
+                    chunk.similarityScore(),
+                    chunk.global()
             );
         }
     }

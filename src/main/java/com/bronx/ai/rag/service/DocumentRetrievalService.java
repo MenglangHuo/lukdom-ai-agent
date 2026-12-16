@@ -1,5 +1,6 @@
 package com.bronx.ai.rag.service;
 
+import com.bronx.ai.common.util.KhmerTextNormalizer;
 import com.bronx.ai.rag.config.RagProperties;
 import com.bronx.ai.security.context.TenantContextHolder;
 import org.slf4j.Logger;
@@ -49,8 +50,9 @@ public class DocumentRetrievalService {
         int topK = resolveTopK(requestedTopK);
         double minSimilarity = resolveMinSimilarity(requestedMinSimilarity);
 
+        String normalizedQuery = KhmerTextNormalizer.normalizeForMatching(query);
         long startNanos = System.nanoTime();
-        String queryVectorLiteral = embeddingService.embedAsVectorLiteral(query.strip());
+        String queryVectorLiteral = embeddingService.embedAsVectorLiteral(normalizedQuery);
         List<RetrievedChunk> chunks = vectorStore.searchSimilar(companyId, queryVectorLiteral, topK, minSimilarity);
         long latencyMs = (System.nanoTime() - startNanos) / 1_000_000L;
 
@@ -62,7 +64,7 @@ public class DocumentRetrievalService {
                 .addKeyValue("latencyMs", latencyMs)
                 .log("Completed tenant-scoped RAG similarity search");
 
-        return new RetrievalResult(companyId, query.strip(), chunks, latencyMs);
+        return new RetrievalResult(companyId, normalizedQuery, chunks, latencyMs);
     }
 
     private int resolveTopK(Integer requestedTopK) {

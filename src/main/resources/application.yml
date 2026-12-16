@@ -156,9 +156,9 @@ bronx:
       chunk-overlap-chars: ${RAG_CHUNK_OVERLAP_CHARS:120}
       default-top-k: ${RAG_DEFAULT_TOP_K:5}
       max-top-k: ${RAG_MAX_TOP_K:20}
-      min-similarity-score: ${RAG_MIN_SIMILARITY:0.55}
+      min-similarity-score: ${RAG_MIN_SIMILARITY:0.45}
       max-context-tokens: ${RAG_MAX_CONTEXT_TOKENS:4000}
-      max-rag-context-tokens: ${RAG_MAX_RAG_CONTEXT_TOKENS:2000}
+      max-rag-context-tokens: ${RAG_MAX_RAG_CONTEXT_TOKENS:2500}
     resilience:
       max-read-retries: ${CRM_MAX_READ_RETRIES:2}
       max-idempotent-write-retries: ${CRM_MAX_IDEMPOTENT_WRITE_RETRIES:1}

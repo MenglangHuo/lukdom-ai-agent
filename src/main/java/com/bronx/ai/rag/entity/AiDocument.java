@@ -56,8 +56,8 @@ public class AiDocument {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "company_id", nullable = false, updatable = false)
-    private long companyId;
+    @Column(name = "company_id", updatable = false)
+    private Long companyId;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "source_type", nullable = false, length = 50)
@@ -113,7 +113,7 @@ public class AiDocument {
      * @param uploadedBy  optional user-id of the uploader
      */
     public AiDocument(
-            long companyId,
+            Long companyId,
             DocumentSourceType sourceType,
             String sourceRef,
             String title,
@@ -161,8 +161,12 @@ public class AiDocument {
         return id;
     }
 
-    public long getCompanyId() {
+    public Long getCompanyId() {
         return companyId;
+    }
+
+    public boolean isGlobal() {
+        return companyId == null;
     }
 
     public DocumentSourceType getSourceType() {

@@ -1,5 +1,6 @@
 package com.bronx.ai.rag.service;
 
+import com.bronx.ai.common.util.KhmerTextNormalizer;
 import com.bronx.ai.rag.entity.AiDocument;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.reader.tika.TikaDocumentReader;
@@ -70,18 +71,18 @@ public class DocumentTextExtractor {
             };
             TikaDocumentReader reader = new TikaDocumentReader(resource);
             List<Document> docs = reader.get();
-            text = docs.stream()
+            String rawText = docs.stream()
                     .map(Document::getText)
                     .filter(t -> t != null && !t.isBlank())
-                    .collect(Collectors.joining("\n\n"))
-                    .strip();
+                    .collect(Collectors.joining("\n\n"));
+            text = KhmerTextNormalizer.normalize(rawText);
         } catch (Exception ex) {
             throw new IllegalArgumentException("Unable to extract text from uploaded file: " + originalFilename, ex);
         }
 
         if (text.isBlank()) {
             throw new IllegalArgumentException(
-                    "Uploaded file contains no extractable text (if PDF, ensure it is not image-only): "
+                    "Uploaded file contains no extractable text (if PDF, ensure it uses Unicode text and is not scanned/image-only): "
                             + originalFilename);
         }
 

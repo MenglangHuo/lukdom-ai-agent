@@ -1,5 +1,6 @@
 package com.bronx.ai.rag.service;
 
+import com.bronx.ai.rag.dto.RetrievedChunk;
 import com.bronx.ai.rag.entity.AiDocument;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -7,13 +8,13 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import com.bronx.ai.rag.dto.RetrievedChunk;
 
 /**
  * Native SQL / pgvector persistence & similarity-search store for {@code ai_document_chunks}.
  *
- * <p>Every write and query explicitly filters by {@code company_id} (and {@code d.status = 'ACTIVE'}
- * on retrieval) so tenant isolation and soft-delete semantics are enforced directly in SQL.</p>
+ * <p>Every retrieval explicitly restricts results to the authenticated {@code company_id}
+ * plus shared platform-global baseline documents ({@code company_id IS NULL}) where
+ * {@code d.status = 'ACTIVE'}, enforcing strict tenant isolation directly in SQL.</p>
  */
 @Repository
 public class DocumentVectorStore {
@@ -25,34 +26,46 @@ public class DocumentVectorStore {
     }
 
     /**
-     * Persists pgvector embeddings onto already-inserted chunk rows scoped to {@code companyId}.
+     * Persists pgvector embeddings onto already-inserted chunk rows scoped to {@code companyId}
+     * (or global scope when {@code companyId == null}).
      */
-    public void updateChunkEmbeddings(long companyId, Map<UUID, String> chunkVectorLiterals) {
+    public void updateChunkEmbeddings(Long companyId, Map<UUID, String> chunkVectorLiterals) {
         if (chunkVectorLiterals == null || chunkVectorLiterals.isEmpty()) {
             return;
         }
-        String sql = """
-                UPDATE ai_document_chunks
-                   SET embedding = CAST(:embedding AS vector)
-                 WHERE id = :chunkId
-                   AND company_id = :companyId
-                """;
+        String sql = (companyId == null)
+                ? """
+                  UPDATE ai_document_chunks
+                     SET embedding = CAST(:embedding AS vector)
+                   WHERE id = :chunkId
+                     AND company_id IS NULL
+                  """
+                : """
+                  UPDATE ai_document_chunks
+                     SET embedding = CAST(:embedding AS vector)
+                   WHERE id = :chunkId
+                     AND company_id = :companyId
+                  """;
+
         for (Map.Entry<UUID, String> entry : chunkVectorLiterals.entrySet()) {
-            int updated = jdbcClient.sql(sql)
+            JdbcClient.StatementSpec spec = jdbcClient.sql(sql)
                     .param("embedding", entry.getValue())
-                    .param("chunkId", entry.getKey())
-                    .param("companyId", companyId)
-                    .update();
+                    .param("chunkId", entry.getKey());
+            if (companyId != null) {
+                spec = spec.param("companyId", companyId);
+            }
+            int updated = spec.update();
             if (updated != 1) {
                 throw new IllegalStateException(
-                        "Failed to bind embedding to chunk " + entry.getKey() + " for company " + companyId);
+                        "Failed to bind embedding to chunk " + entry.getKey()
+                                + " for company " + (companyId == null ? "GLOBAL" : companyId));
             }
         }
     }
 
     /**
-     * Searches active document chunks belonging strictly to {@code companyId} ordered by
-     * pgvector cosine similarity descending.
+     * Searches active document chunks belonging to {@code companyId} or shared globally
+     * ({@code company_id IS NULL}), ordered by pgvector cosine similarity descending.
      */
     public List<RetrievedChunk> searchSimilar(
             long companyId,
@@ -70,13 +83,13 @@ public class DocumentVectorStore {
                        c.content AS content,
                        c.token_count AS token_count,
                        (1.0 - (c.embedding <=> CAST(:queryVector AS vector))) AS similarity_score,
-                       c.metadata::text AS metadata
+                       c.metadata::text AS metadata,
+                       (d.company_id IS NULL) AS is_global
                   FROM ai_document_chunks c
                   JOIN ai_documents d
                     ON d.id = c.document_id
-                   AND d.company_id = c.company_id
-                 WHERE c.company_id = :companyId
-                   AND d.company_id = :companyId
+                   AND d.company_id IS NOT DISTINCT FROM c.company_id
+                 WHERE (c.company_id = :companyId OR c.company_id IS NULL)
                    AND d.status = 'ACTIVE'
                    AND c.embedding IS NOT NULL
                    AND (1.0 - (c.embedding <=> CAST(:queryVector AS vector))) >= :minSimilarity
@@ -99,7 +112,8 @@ public class DocumentVectorStore {
                         rs.getString("content"),
                         rs.getObject("token_count", Integer.class),
                         rs.getDouble("similarity_score"),
-                        rs.getString("metadata")
+                        rs.getString("metadata"),
+                        rs.getBoolean("is_global")
                 ))
                 .list();
     }

@@ -1,5 +1,6 @@
 package com.bronx.ai.context.service;
 
+import com.bronx.ai.common.util.KhmerTextNormalizer;
 import com.bronx.ai.rag.dto.RetrievedChunk;
 import org.springframework.stereotype.Component;
 
@@ -84,7 +85,8 @@ public class ContextCompressor {
                         truncated,
                         tokenEstimator.estimateTokens(truncated),
                         chunk.similarityScore(),
-                        chunk.metadata()
+                        chunk.metadata(),
+                        chunk.global()
                 ));
                 usedTokens += newTokens;
             }
@@ -97,21 +99,41 @@ public class ContextCompressor {
         if (text == null || text.isBlank() || maxTokens <= 0) {
             return "";
         }
-        if (tokenEstimator.estimateTokens(text) <= maxTokens) {
-            return text.strip();
+        String trimmed = text.strip();
+        if (tokenEstimator.estimateTokens(trimmed) <= maxTokens) {
+            return trimmed;
         }
-        int maxChars = Math.max(0, maxTokens * 4 - 3);
-        if (maxChars <= 0) {
+
+        // Binary-search max character prefix fitting inside script-aware tokenEstimator budget.
+        int lo = 0;
+        int hi = trimmed.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) >>> 1;
+            if (tokenEstimator.estimateTokens(trimmed.substring(0, mid)) <= maxTokens - 1) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if (lo <= 0) {
             return "";
         }
-        String slice = text.substring(0, Math.min(text.length(), maxChars)).stripTrailing();
-        int lastSentenceBreak = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf('\n'));
-        if (lastSentenceBreak > maxChars / 2) {
-            slice = slice.substring(0, lastSentenceBreak + 1);
+
+        int cut = KhmerTextNormalizer.snapSafeEnd(trimmed, lo, 1);
+        String slice = trimmed.substring(0, cut).stripTrailing();
+        int lastSentenceBreak = Math.max(
+                Math.max(slice.lastIndexOf("។"), slice.lastIndexOf("៕")),
+                Math.max(slice.lastIndexOf(". "), slice.lastIndexOf('\n')));
+        if (lastSentenceBreak > cut / 2) {
+            int breakEnd = (slice.charAt(lastSentenceBreak) == '។' || slice.charAt(lastSentenceBreak) == '៕'
+                    || slice.charAt(lastSentenceBreak) == '\n' || slice.charAt(lastSentenceBreak) == '.')
+                    ? lastSentenceBreak + 1
+                    : lastSentenceBreak;
+            slice = slice.substring(0, KhmerTextNormalizer.snapSafeEnd(slice, breakEnd, 1));
         } else {
-            int lastSpace = slice.lastIndexOf(' ');
-            if (lastSpace > maxChars / 2) {
-                slice = slice.substring(0, lastSpace);
+            int lastWordBreak = Math.max(slice.lastIndexOf('\u200B'), slice.lastIndexOf(' '));
+            if (lastWordBreak > cut / 2) {
+                slice = slice.substring(0, KhmerTextNormalizer.snapSafeEnd(slice, lastWordBreak, 1));
             }
         }
         return slice.strip() + "...";

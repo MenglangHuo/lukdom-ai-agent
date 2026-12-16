@@ -60,9 +60,25 @@ class ContextBuilderTest {
                 .contains("company_id=101")
                 .contains("<untrusted_context>")
                 .contains("</untrusted_context>")
-                .contains("[source documentId=" + doc1 + " chunkIndex=0")
+                .contains("[source documentId=" + doc1 + " chunkIndex=0 scope=COMPANY")
                 .contains("<untrusted_memory>")
                 .contains("<user_query>");
+    }
+
+    @Test
+    void stampsGlobalScopeLabelOnGlobalBaselineChunks() {
+        UUID globalDoc = UUID.randomUUID();
+        RetrievedChunk globalChunk = new RetrievedChunk(
+                UUID.randomUUID(), globalDoc, "Global Stock Policy",
+                AiDocument.DocumentSourceType.PDF, "policies/06-stock.md",
+                0, "Supplier returns recalculate avgCost.",
+                10, 0.88, "{}", true
+        );
+        ContextPolicy policy = new ContextPolicy(2000, 400, 800, 200, 300, 0.45, 5, true);
+        ContextBuilder.BuiltContext built = contextBuilder.buildRagContext(
+                101L, "How is supplier return cost calculated?", List.of(globalChunk), List.of(), policy);
+
+        assertThat(built.userPrompt()).contains("scope=GLOBAL");
     }
 
     @Test
@@ -100,5 +116,21 @@ class ContextBuilderTest {
         assertThat(admin.systemPrompt())
                 .contains("user_id: 1")
                 .contains("COMPANY_ADMIN_OR_SYSTEM_ADMIN");
+    }
+
+    @Test
+    void estimatesHigherTokensForKhmerAndTruncatesWithoutSplittingKhmerClusters() {
+        String khmerMixed = "គោលការណ៍សម្រាប់ Invoice និង SKU-100 ត្រូវពិនិត្យស្ថានភាព PENDING មុនពេលបង្កើត Payment។ ";
+        int khmerTokens = tokenEstimator.estimateTokens(khmerMixed);
+        int asciiEquivalent = tokenEstimator.estimateTokens("a".repeat(khmerMixed.length()));
+        assertThat(khmerTokens).isGreaterThan(asciiEquivalent);
+
+        String longKhmer = "ការបញ្ជាទិញ និង វិក្កយបត្រ ត្រូវបានពិនិត្យរួចរាល់។ ".repeat(10);
+        String truncated = compressor.truncateToTokenBudget(longKhmer, 35);
+        assertThat(truncated).endsWith("...");
+        assertThat(tokenEstimator.estimateTokens(truncated)).isLessThanOrEqualTo(36);
+        // Ensure char right before "..." is not a trailing Khmer coeng
+        String body = truncated.substring(0, truncated.length() - 3);
+        assertThat(body.charAt(body.length() - 1)).isNotEqualTo('\u17D2');
     }
 }

@@ -236,8 +236,8 @@ All 13 tables are created in Flyway migration `V1__baseline_ai_platform_schema.s
 4. **`ai_agent_runs`**: Top-level execution state machine record (`state IN ('NEW', 'PLANNING', 'WAITING_APPROVAL', 'EXECUTING', 'VERIFYING', 'COMPLETED', 'FAILED')`), with `UNIQUE (company_id, idempotency_key)` when `idempotency_key IS NOT NULL`, `@Version` optimistic locking, and `trace_id` correlation (`V5`).
 5. **`ai_agent_steps`**: Ordered execution checkpoints (`UNIQUE (run_id, step_number)`) enabling deterministic auditing and crash recovery.
 6. **`ai_tool_executions`**: Full log of every CRM tool call (masked payloads, latency, retry count, verification status, optional `idempotency_key`).
-7. **`ai_documents`**: Metadata and deduplication hash (`UNIQUE (company_id, content_hash)`) for company RAG documents (`status IN ('PENDING', 'ACTIVE', 'FAILED', 'DELETED')`).
-8. **`ai_document_chunks`**: Text chunks and `vector(768)` embeddings with `ON DELETE CASCADE` from `ai_documents` and mandatory `company_id` for tenant-filtered similarity search.
+7. **`ai_documents`**: Metadata and deduplication hash (`UNIQUE (company_id, content_hash)` plus partial unique `uq_ai_documents_global_hash` for `company_id IS NULL`) supporting both tenant-scoped and platform-global RAG documents (`status IN ('PENDING', 'ACTIVE', 'FAILED', 'DELETED')`).
+8. **`ai_document_chunks`**: Text chunks and `vector(768)` embeddings with `ON DELETE CASCADE` from `ai_documents` and nullable `company_id` (`company_id = :id` for private company chunks or `NULL` for shared global chunks) for scoped similarity search.
 9. **`ai_memories`**: Short-term, user-preference, and company-level memory (`scope IN ('USER_PREFERENCE', 'COMPANY', 'CONVERSATION_SUMMARY')`), with `expires_at` TTL and `CHECK` preventing `USER_PREFERENCE` records without `user_id`.
 10. **`ai_approvals`**: Human-in-the-loop approval records (`status IN ('PENDING', 'APPROVED', 'REJECTED', 'EXPIRED', 'CANCELLED')`, enforcing server-side separation of duties via DB check constraint `chk_ai_approvals_no_self_decision` — `decided_by IS NULL OR decided_by <> requested_by` — alongside `ApprovalService` self-approval denial and `decided_by IS NOT NULL` on `APPROVED`/`REJECTED`).
 11. **`ai_audit_logs`**: Append-only security and governance audit trail (`company_id`, `actor_user_id`, `trace_id`, `event_type`, `outcome`, sanitized `details`).
@@ -263,8 +263,8 @@ Every tenant-scoped table has composite leading `company_id` indexes aligned wit
 - `ai_agent_runs (company_id, state, created_at DESC)` + partial unique `(company_id, idempotency_key)` + partial `(state, updated_at ASC)` (`V2`) + partial `(company_id, trace_id)` (`V5`)
 - `ai_agent_steps (company_id, run_id, step_number ASC)`
 - `ai_tool_executions (company_id, run_id, created_at ASC)` and `(company_id, tool_name, created_at DESC)`
-- `ai_documents (company_id, status, updated_at DESC)`
-- `ai_document_chunks (company_id, document_id, chunk_index ASC)` + HNSW vector index
+- `ai_documents (company_id, status, updated_at DESC)` and partial `(status, updated_at DESC) WHERE company_id IS NULL` (`V7`)
+- `ai_document_chunks (company_id, document_id, chunk_index ASC)` + partial `(document_id, chunk_index ASC) WHERE company_id IS NULL` (`V7`) + HNSW vector index
 - `ai_memories (company_id, scope, user_id, active)` + partial index on `expires_at` + active-key unique indexes `uq_ai_memories_active_user_key` & `uq_ai_memories_active_company_key` (`V3`)
 - `ai_approvals (company_id, status, expires_at)`
 - `ai_audit_logs (company_id, created_at DESC)`, `(company_id, event_type, created_at DESC)`, and partial `(company_id, trace_id)` (`V5`)
@@ -283,3 +283,4 @@ Every tenant-scoped table has composite leading `company_id` indexes aligned wit
 | `V4` | `V4__approval_separation_of_duties.sql` | Adds `chk_ai_approvals_no_self_decision` (`decided_by IS NULL OR decided_by <> requested_by`) on `ai_approvals` to enforce proposer ≠ approver separation of duties at the database layer. |
 | `V5` | `V5__trace_correlation_columns.sql` | Adds nullable `trace_id VARCHAR(64)` columns and partial `(company_id, trace_id)` indexes to `ai_agent_runs`, `ai_audit_logs`, and `ai_usage_records`. |
 | `V6` | `V6__evaluation_company_index.sql` | Adds `idx_ai_evaluations_company_dataset_executed` (`(company_id, dataset_name, executed_at DESC)`) on `ai_evaluations` for tenant-scoped evaluation listings and summaries. |
+| `V7` | `V7__global_rag_documents.sql` | Allows nullable `company_id` on `ai_documents` and `ai_document_chunks` with positive-ID checks and partial indexes/uniqueness (`uq_ai_documents_global_hash`) for shared platform-global baseline documents. |
