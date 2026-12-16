@@ -124,6 +124,7 @@ public class ContextBuilder {
         // 1. Validate & budget user query
         ContextValidator.ValidationResult validatedQuery = validator.sanitizeUntrustedContent(userQuery);
         injectionWarnings.addAll(validatedQuery.detectedPatterns());
+
         String boundedQuery = compressor.truncateToTokenBudget(
                 validatedQuery.sanitizedText(), policy.maxUserQueryTokens());
 

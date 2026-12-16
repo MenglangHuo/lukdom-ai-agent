@@ -292,6 +292,7 @@ public class AgentOrchestrator {
                 return current;
             }
 
+            //Track worked tool & usage token
             openRunContext(runId, companyId, userId);
             ContextCheckpointSnapshot contextSnapshot = null;
             try {
@@ -300,6 +301,8 @@ public class AgentOrchestrator {
                             runId, companyId, AgentRunState.NEW, AgentRunState.PLANNING,
                             null, null, null, null);
                 }
+
+                //return to frontend as streaming
                 streamBroker.emitProgress(
                         runId,
                         companyId,
@@ -311,8 +314,12 @@ public class AgentOrchestrator {
 
                 contextSnapshot = preparationService.resolveOrExecuteContextStep(
                         runId, companyId, userId, conversationId, requestSnapshot);
+
+
+                // Resolve User query classify intent prompt, setup tools and validate (GENERAL CHAT,ANALYZE,ORDER,INVOICE,PAYMENT ISSUE,...)
                 AgentPlan plan = preparationService.resolveOrExecutePlanStep(
                         runId, companyId, requestSnapshot, contextSnapshot);
+
                 ScopeContextHolder.set(new ScopePolicyContext(
                         runId, companyId, plan.intent().name(), plan.allowedTools()));
 
@@ -329,6 +336,8 @@ public class AgentOrchestrator {
                 }
 
                 SynthesisCheckpointSnapshot synthesisSnapshot = null;
+
+                //LOOP ?
                 if (current.getState() == AgentRunState.EXECUTING) {
                     if (plan.confirmationRequired()) {
                         synthesisSnapshot = preparationService.recordScopeConfirmationEscalation(

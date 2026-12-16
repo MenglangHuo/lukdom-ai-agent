@@ -92,11 +92,12 @@ public class IntentClassifier {
                             + ")[^.;!?]*?(?=" + EXPLICIT_WRITE_TARGET_LOOKAHEAD + "|$)");
 
     public Classification classify(String query, boolean confirmScopeChange) {
+
         if (query == null || query.isBlank()) {
             return new Classification(AgentIntent.GENERAL_CHAT, false, null);
         }
         String normalized = query.toLowerCase(Locale.ROOT).strip();
-        String commandText = extractCommandText(normalized);
+        String commandText = extractCommandText(normalized);//replace with a method that extracts the command text from the normalized query
 
         boolean hasAnalytics = containsAny(normalized, ANALYTICS_SIGNALS);
         boolean hasFinancialWrite = FINANCIAL_WRITE_PATTERN.matcher(commandText).find();

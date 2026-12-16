@@ -45,6 +45,7 @@ public class ContextCompressor {
                 dropped++;
                 continue;
             }
+
             if (chunk.similarityScore() < policy.minChunkSimilarity()) {
                 dropped++;
                 continue;

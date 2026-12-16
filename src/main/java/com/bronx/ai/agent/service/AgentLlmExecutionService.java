@@ -95,14 +95,17 @@ public class AgentLlmExecutionService {
         try {
             List<Message> historyMessages = conversationService.loadRecentSpringAiMessages(
                     companyId, userId, conversationId);
+
             List<ToolCallback> scopedCallbacks = allowedToolPolicy.filterCallbacks(plan.allowedTools());
 
             ModelRoutingService.ResolvedChatRoute primaryRoute =
                     modelRoutingService.resolveChatRoute(companyId);
+
             int initialToolCalls = stateMachine.getRunForCompany(runId, companyId).getToolCallCount();
 
             ModelRoutingService.ResolvedChatRoute activeRoute = primaryRoute;
             ChatResponse response;
+
             try {
                 response = executeChatRoute(
                         runId, companyId, userId, primaryRoute, historyMessages, contextSnapshot, scopedCallbacks);
@@ -193,6 +196,7 @@ public class AgentLlmExecutionService {
                 stateMachine,
                 executionLoopGuard,
                 usageTrackingService);
+
         ModelRoutingService.RoutedChatClient routed = modelRoutingService.openChatClientForRoute(
                 route, List.of(checkpointAdvisor), scopedCallbacks);
 

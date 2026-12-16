@@ -97,13 +97,17 @@ public class AgentRunPreparationService {
                 AgentStepType.CONTEXT_RETRIEVAL,
                 runMapper.toJson(requestSnapshot)
         );
+
         try {
+
             List<RetrievedChunk> chunks = requestSnapshot.includeRag()
                     ? retrievalService.retrieve(
                             requestSnapshot.query(), requestSnapshot.ragTopK(), null).chunks()
                     : List.of();
+
             List<String> memoryNotes = new ArrayList<>(
                     memoryService.buildPromptMemoryNotes(companyId, userId, conversationId));
+
             String uiNote = buildUiContextNote(requestSnapshot.uiContext());
             if (uiNote != null) {
                 memoryNotes.add(uiNote);
@@ -111,6 +115,7 @@ public class AgentRunPreparationService {
 
             boolean companyAdmin = TenantContextHolder.isPresent()
                     && TenantContextHolder.get().isCompanyAdmin();
+
             ContextPolicy policy = ContextPolicy.fromProperties(ragProperties);
             ContextBuilder.BuiltContext built = contextBuilder.buildAgentContext(
                     companyId, userId, companyAdmin, requestSnapshot.query(), chunks, memoryNotes, policy);
@@ -125,6 +130,7 @@ public class AgentRunPreparationService {
 
             checkpointService.completeStep(
                     step.getId(), companyId, runMapper.toJson(snapshot), elapsedMs(startNanos));
+
             streamBroker.emitProgress(
                     runId,
                     companyId,
@@ -172,6 +178,7 @@ public class AgentRunPreparationService {
         ));
         AiAgentStep step = checkpointService.startStep(runId, companyId, AgentStepType.PLAN, planInput);
 
+        // classify user query to analyze dashboard,general chat, or other intent and determine allowed tool set
         AgentPlan plan = planValidator.buildAndValidate(
                 intentClassifier.classify(requestSnapshot.query(), requestSnapshot.isScopeChangeConfirmed()));
 
@@ -184,6 +191,7 @@ public class AgentRunPreparationService {
                 plan.confirmationRequired(),
                 plan.confirmationPrompt()
         ));
+
         checkpointService.completeStep(step.getId(), companyId, planOutput, elapsedMs(startNanos));
         streamBroker.emitProgress(
                 runId,
